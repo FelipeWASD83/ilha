@@ -176,6 +176,13 @@ internal sealed class Ilha : IDisposable
     public IntPtr HandleDoToque => _toque.Handle;
     public float Escala => _g.Escala;
     public System.Drawing.RectangleF CorpoNaTela => new(_rCorpo.X + _janX, _rCorpo.Y + _janY, _rCorpo.Width, _rCorpo.Height);
+
+    /// <summary>
+    /// Where the compact pill sits on screen, in physical pixels: horizontal center, top and height. An app that hands
+    /// its top bar to the island (Acervo) lines its own pills up with it.
+    /// </summary>
+    public (int CentroX, int Topo, int Altura) PilulaCompactaNaTela =>
+        (_janX + (int)MathF.Round(_janL / 2f), _janY + (int)(_cfg.Colada ? 0 : _p.Px(_cfg.DistanciaDoTopo)), (int)_p.Px(COMPACTA_A));
     public string Diagnostico => $"estado={_estado} sobre={_sobre} alerta={(_alerta != null)} expandida={_expandida} porAtalho={_porAtalho} corpo={CorpoNaTela}";
     public void TesteClicarNoCorpo()
     {
@@ -1241,6 +1248,9 @@ internal sealed class Ilha : IDisposable
         var vis = Visiveis();
         var daBolha = DaBolha(vis);
         var daBolhaE = DaBolhaE(vis);
+        if (_estado == Estado.Compacta && mesmaCena && vis.FirstOrDefault() is { BotoesNaCompacta: true }
+            && !(_temBolha && _rBolha.Contains(x, y)) && !(_temBolhaE && _rBolhaE.Contains(x, y))
+            && ClicarBotao(_vagaCorpo, x, y)) return;
         if (_temBolha && _rBolha.Contains(x, y) && daBolha != null) _foco = daBolha;
         else if (_temBolhaE && _rBolhaE.Contains(x, y) && daBolhaE != null) _foco = daBolhaE;
         else if (_estado == Estado.Compacta && _pontosVisiveis && _extraPontos > 0

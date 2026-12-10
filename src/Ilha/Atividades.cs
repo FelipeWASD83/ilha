@@ -150,6 +150,11 @@ internal abstract class Atividade
     /// <summary>Takes the pill ahead of the priority list while true (an audio recording shows its waveform there).</summary>
     public virtual bool NaFrente => false;
     public virtual bool TemExpandida => true;
+    /// <summary>
+    /// The compact scene's buttons take the click instead of the card opening (Acervo's bar: each game is a button).
+    /// A click outside every button still does what it always did.
+    /// </summary>
+    public virtual bool BotoesNaCompacta => false;
     /// <summary>Ferramenta (calculadora, tradutor, IA): abre expandida pelo atalho mesmo sem estar "em andamento".</summary>
     public virtual bool EhFerramenta => false;
     /// <summary>Largura mínima da pílula compacta (null = a padrão); a de privacidade é só as bolinhas.</summary>

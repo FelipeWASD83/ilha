@@ -777,6 +777,26 @@ and the points that matter are here.
   limit) = no "Sessão de 5 horas" row and a shorter card; `_montado` remembers (empty, with session) to rebuild when it
   changes.
 
+## 4.6.0: Acervo bar (his request on 10/12/2026)
+
+- **`Modulos/Acervo/`** (id `acervo`, namespace `Ilha.Acervo`): his words, "a ilha tá tampando a barra de cima, a
+  solução é fazer a ilha literalmente se transformar na barra de cima do app". Acervo (`acervo`, his game library, Rust
+  and Tauri) serves `\\.\pipe\Acervo.Bar`; **the contract is `acervo/docs/canal-da-ilha.md`**: change both sides
+  together. The client is `GearHubLink` (the Peripherals one) with `LogName`/`ServerName`, the server checked to be
+  `acervo`; `Poke()` (new) skips the 5 s wait when Acervo comes to the front. The island sends `island` (center x, top
+  and height of the compact pill in physical pixels, `Ilha.PilulaCompactaNaTela`, new), `showing` and `open`; Acervo
+  sends `hello` and `bar` (`show` + up to 7 games with a round 96 px PNG each, whose name changes with the art because
+  `Imagem` caches by path forever).
+- **The bar shows** only with `acervo.exe` in front (the island's own windows count as transitional, so clicking the
+  pill keeps it), outside competitive games, and while Acervo says its top bar is under the pill. `NaFrente`, no card,
+  no arrival animation. Acervo docks (hides its row, lines its pills up) only after `showing`.
+- **Clicks on the compact pill (core):** `Atividade.BotoesNaCompacta` (new, false by default). With it, `Clicou` first
+  tries the compact scene's buttons (not over a bubble); a click outside every button still opens the card. The compact
+  click does not take keyboard focus.
+- **Tested on 10/12/2026:** `--testar acervo` (state, protocol and a fake Acervo on its own pipe, two rounds with a
+  drop); Acervo's hidden shots with a fake island on a test pipe. **Not tested:** the real island and the real Acervo
+  together on screen (installed the same day, left to him), and the look of the round pictures on the pill.
+
 ## 4.5.0 (his request on 15/11/2026)
 
 - **`claude-mod/ilha-limit`**: Claude Code mod (function hooks module, TypeScript) that writes the plan limits to

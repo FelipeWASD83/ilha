@@ -21,6 +21,7 @@ internal sealed class GearHubLink : IDisposable
     private readonly Action<bool> _connection;
     private readonly Func<int, bool>? _serverOk;
     private readonly ManualResetEvent _stop = new(false);
+    private readonly AutoResetEvent _poke = new(false);
     private readonly object _write = new();
     private Thread? _thread;
     private volatile NamedPipeClientStream? _stream;
@@ -29,6 +30,10 @@ internal sealed class GearHubLink : IDisposable
 
     /// <summary>How long to wait before looking for the pipe again (the contract says 5 s).</summary>
     public int RetryMs { get; init; } = 5000;
+
+    /// <summary>Prefix of the log lines (the same link serves Gear Hub and Acervo).</summary>
+    public string LogName { get; init; } = "periféricos";
+    public string ServerName { get; init; } = "Gear Hub";
 
     public bool Connected => _stream is { IsConnected: true };
 
@@ -47,6 +52,12 @@ internal sealed class GearHubLink : IDisposable
         _thread = new Thread(Loop) { IsBackground = true, Name = "ilha-gear-hub" };
         _thread.Start();
     }
+
+    /// <summary>Looks for the pipe now instead of at the next retry (the app came to the front).</summary>
+    public void Poke() => _poke.Set();
+
+    // waits for the retry, a poke or the stop; true = stopping
+    private bool Pause(int ms) => WaitHandle.WaitAny(new WaitHandle[] { _stop, _poke }, ms) == 0;
 
     /// <summary>Sends one request line; false when not connected or the write failed.</summary>
     public bool Send(string json)
@@ -76,7 +87,7 @@ internal sealed class GearHubLink : IDisposable
             // no pipe = false right away (ERROR_FILE_NOT_FOUND); every instance busy = false after 1 ms
             if (!WaitNamedPipeW(full, 1))
             {
-                if (_stop.WaitOne(RetryMs)) return;
+                if (Pause(RetryMs)) return;
                 continue;
             }
             var s = new NamedPipeClientStream(".", _pipe, PipeDirection.InOut, PipeOptions.Asynchronous);
@@ -84,15 +95,15 @@ internal sealed class GearHubLink : IDisposable
             catch (Exception e) when (e is TimeoutException or IOException or UnauthorizedAccessException)
             {
                 s.Dispose();
-                if (_stop.WaitOne(RetryMs)) return;
+                if (Pause(RetryMs)) return;
                 continue;
             }
             if (_serverOk != null && GetNamedPipeServerProcessId(s.SafePipeHandle.DangerousGetHandle(), out uint pid) && !_serverOk((int)pid))
             {
-                if (_refused != (int)pid) Log.Escrever($"periféricos: o pipe do Gear Hub é de outro programa (pid {pid}), ignorado");
+                if (_refused != (int)pid) Log.Escrever($"{LogName}: o pipe do {ServerName} é de outro programa (pid {pid}), ignorado");
                 _refused = (int)pid;
                 s.Dispose();
-                if (_stop.WaitOne(RetryMs)) return;
+                if (Pause(RetryMs)) return;
                 continue;
             }
             _stream = s;
@@ -106,7 +117,7 @@ internal sealed class GearHubLink : IDisposable
                 {
                     if (line.Length == 0) continue;
                     try { _line(line); }
-                    catch (Exception e) { Log.Escrever("periféricos: " + e.Message); }
+                    catch (Exception e) { Log.Escrever(LogName + ": " + e.Message); }
                 }
             }
             catch (IOException) { }

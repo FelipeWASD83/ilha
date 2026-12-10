@@ -1,5 +1,17 @@
 # Changelog
 
+## 4.6.0 (10/12/2026)
+
+**New**
+- Acervo (the game library app): with its window under the island, the pill no longer covers Acervo's top bar, it
+  becomes the bar's row of recent games. Each game shows round on the pill, with a ring on the one Acervo is showing
+  and a green dot on the one that is running; clicking one shows it in Acervo. Acervo lines its other pills up with the
+  island. It only happens while Acervo is in front and its top bar is under the pill; needs Acervo 1.3.0 or later.
+
+**Changed**
+- An activity can now take clicks on its compact pill (`BotoesNaCompacta`): a click on one of its buttons runs it, a
+  click anywhere else still opens the card as before.
+
 ## 4.5.2 (15/11/2026)
 
 **Fixed**
