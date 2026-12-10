@@ -794,8 +794,9 @@ and the points that matter are here.
   tries the compact scene's buttons (not over a bubble); a click outside every button still opens the card. The compact
   click does not take keyboard focus.
 - **Tested on 10/12/2026:** `--testar acervo` (state, protocol and a fake Acervo on its own pipe, two rounds with a
-  drop); Acervo's hidden shots with a fake island on a test pipe. **Not tested:** the real island and the real Acervo
-  together on screen (installed the same day, left to him), and the look of the round pictures on the pill.
+  drop); Acervo's hidden shots with a fake island on a test pipe. Installed the same day: the real island connected to
+  the real Acervo, docked, and his clicks on the pill reached Acervo (both logs). **Not seen by me:** the round pictures
+  on the pill (no photo of the real screen while he uses it).
 
 ## 4.5.0 (his request on 15/11/2026)
 
