@@ -189,6 +189,8 @@ internal sealed class Superficie
 {
     private readonly Grafico _g;
     private Action<ID2D1DeviceContext, Vector2> _desenho;
+    /// <summary>What it draws, for <see cref="Offscreen"/> to draw it somewhere else.</summary>
+    internal Action<ID2D1DeviceContext, Vector2> Drawing => _desenho;
     public CompositionDrawingSurface Superf { get; private set; }
     public Vector2 TamanhoDip { get; private set; }
     public CompositionSurfaceBrush Pincel { get; }

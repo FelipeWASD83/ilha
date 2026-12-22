@@ -63,7 +63,8 @@ The interface speaks Portuguese and English (it follows the Windows language, or
   line (they win over `[DisplayName]` and `[Description]`).
 - **Module name:** `English = "..."` in `[Modulo(...)]`; the settings window shows `Nome` or `English` following the
   interface language.
-- **What stays in Portuguese:** code identifiers, code comments, log lines and the config keys (JSON names).
+- **New code is in English** (identifiers, comments, test names); what is already in Portuguese stays as it is. Log
+  lines and the config keys (JSON names) stay in Portuguese, in new code too.
 - A language change stops every module (`Parar`), creates them again (`Iniciar`, with menu entries and hotkeys
   registered anew) and rebuilds the tray menu, so a module does not need to listen for it.
 
@@ -85,8 +86,9 @@ The interface speaks Portuguese and English (it follows the Windows language, or
 
 ## Activities (what shows up on the island)
 
-They inherit from `Atividade` (see `Demo.cs`). `Tipo` decides the priority (`claude`, `ia`, `timer`, `midia`, `uso`;
-the user orders them in `prioridades`). `Ligar()`/`Desligar()` when it starts and ends (something new shows up
+They inherit from `Atividade` (see `Demo.cs`). `Tipo` decides the priority (`claude`, `codex`, `ia`, `timer`, `midia`,
+`uso`; the user orders them in `prioridades`, and a new one reaches the saved orders through `Config.AddNewPriorities`).
+`Ligar()`/`Desligar()` when it starts and ends (something new shows up
 expanded by itself). `Montar(palco, forma)` returns the scene for each shape: `Compacta` (up to ~24 DIP high, the
 pill is 36), `Bolha` (up to 24×24, the dot next to it), `Expandida` (card, up to ~380×300), `Alerta`. Content changed
 without changing size: `Redesenhar()`. Layout changed: `MudouTamanho()`. Buttons:
@@ -98,6 +100,15 @@ to drag). `Alertar(new Alerta { Tipo, Som, Importante, Criar })`.
 
 Look: pure black pill; white text (`Cor.Branco`, `Cor.Secundario`), the activity accent (`Cor.Laranja` timer,
 `Cor.Verde`, `Cor.Coral` Claude). Segoe UI Variable (already the one in `Escrita`). No serif fonts.
+
+## Ready to use
+
+- **`SteadyWatcher`** instead of a bare `FileSystemWatcher`: it waits for a folder that does not exist yet and comes back
+  when the folder is deleted, replaced or loses events. A `null` event means "look at everything again".
+- **`Offscreen.Scenes(path, palco, scenes)`** draws scenes into a PNG with no window, so a self test can leave a picture
+  of the look in `%TEMP%`. A scene is drawn only then, so two states of one activity need two activities.
+- **`AgentPill`**: the compact pill of a program that works for the person (project and step), used by Claude Code and
+  Codex.
 
 ## Rules (no exceptions)
 
@@ -117,7 +128,8 @@ Look: pure black pill; white text (`Cor.Branco`, `Cor.Secundario`), the activity
   rights beyond `PROCESS_QUERY_LIMITED_INFORMATION`.
 - **Public repository**: nothing personal in the code (a path with a user name, a private folder name, a key, an
   e-mail). Personal paths go into the config, not into the code. Third party brand images stay outside git.
-- Style: the same as the core. Names in Portuguese, `Nullable` on, explicit `using` (no ImplicitUsings), comments only
-  where the intent is not obvious, no em dashes. User-facing text in both languages (see "Bilingual text").
+- Style: the same as the core, with new names and comments in English. `Nullable` on, explicit `using` (no
+  ImplicitUsings), comments only where the intent is not obvious, no em dashes. User-facing text in both languages (see
+  "Bilingual text").
 - At the end: `--testar <id>` passing, a clean build, a **commit in your worktree** (message in English saying what
   and why, ending with Claude's `Co-Authored-By` line) and the report with the branch name.

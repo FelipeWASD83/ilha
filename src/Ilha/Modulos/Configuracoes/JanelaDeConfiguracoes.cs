@@ -38,7 +38,14 @@ internal sealed partial class JanelaDeConfiguracoes : Form
             _aberta.Activate();
             return;
         }
-        _aberta = new JanelaDeConfiguracoes(atual, salvar, modulos, atalhosDosModulos, itensDoMenu ?? Array.Empty<(string, string)>());
+        // who turned a module on or off goes to the log: on 14/12/2026 one went off here and nothing said so
+        void SaveAndLog(Config saved)
+        {
+            var before = Copiar(atual());
+            salvar(saved);
+            foreach (var (id, on) in SwitchesBetween(before, saved)) Log.Escrever($"configurações: módulo {id} {(on ? "ligado" : "desligado")} pela janela");
+        }
+        _aberta = new JanelaDeConfiguracoes(atual, SaveAndLog, modulos, atalhosDosModulos, itensDoMenu ?? Array.Empty<(string, string)>());
         _aberta.FormClosed += (_, _) => _aberta = null;
         _aberta.Show();
         _aberta.Activate();
@@ -72,6 +79,7 @@ internal sealed partial class JanelaDeConfiguracoes : Form
     private static readonly Color Secundario = Color.FromArgb(95, 102, 112);
     private static readonly Color Acento = Color.FromArgb(37, 99, 235);
     private static readonly Color Linha = Color.FromArgb(229, 231, 235);
+    private static readonly Color Warning = Color.FromArgb(180, 83, 9);
 
     private static string Familia(bool display)
     {
@@ -98,6 +106,8 @@ internal sealed partial class JanelaDeConfiguracoes : Form
     private readonly System.Windows.Forms.Timer _limparStatus = new() { Interval = 5000 };
     private readonly List<(Button Botao, Panel Secao)> _secoes = new();
     private bool _sujo;
+    // what the last save wrote, and the config object the core held then
+    private Config? _saved, _beforeSave;
     private bool _montando = true;
     private Windows.Media.Playback.MediaPlayer? _teste;
 
@@ -126,7 +136,13 @@ internal sealed partial class JanelaDeConfiguracoes : Form
     private sealed class ModuloNaTela
     {
         public required string Id;
+        public required string Title;
         public required CheckBox Ligado;
+        /// <summary>The line under the name: the id and, with the box just unticked, what saving will do.</summary>
+        public required Label SubLine;
+        /// <summary>What the config said about this module the last time the window looked: a box still at it was not touched.</summary>
+        public bool WasOn;
+        public bool Moved => Ligado.Checked != WasOn;
         public Type? Tipo;
         public object? Instancia;
         public List<CampoGerado> Campos = new();
@@ -183,6 +199,8 @@ internal sealed partial class JanelaDeConfiguracoes : Form
         Vigiar(this);
         _montando = false;
         _limparStatus.Tick += (_, _) => { _limparStatus.Stop(); _status.Text = ""; };
+        // back from another window: the config may have changed meanwhile
+        Activated += (_, _) => SyncSwitches(InForce());
     }
 
     private static Config Copiar(Config c) =>
@@ -222,6 +240,8 @@ internal sealed partial class JanelaDeConfiguracoes : Form
         {
             salvar.Location = new Point(_rodape.ClientSize.Width - _rodape.Padding.Right - salvar.Width, 12);
             fechar.Location = new Point(salvar.Left - 10 - fechar.Width, 12);
+            // a long status (the names of what went off) wraps instead of going under the buttons
+            _status.MaximumSize = new Size(Math.Max(120, fechar.Left - 12 - _status.Left), 0);
         }
         _rodape.Resize += (_, _) => Posicionar();
         _rodape.Paint += (_, e) => { using var p = new Pen(Linha); e.Graphics.DrawLine(p, 0, 0, _rodape.Width, 0); };
@@ -562,7 +582,7 @@ internal sealed partial class JanelaDeConfiguracoes : Form
 
     private static readonly Dictionary<string, (string Pt, string En)> NomesDosTipos = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["volume"] = ("Volume", "Volume"), ["claude"] = ("Claude Code", "Claude Code"), ["ia"] = ("IA", "AI"), ["timer"] = ("Timer", "Timer"),
+        ["volume"] = ("Volume", "Volume"), ["claude"] = ("Claude Code", "Claude Code"), ["codex"] = ("Codex", "Codex"), ["ia"] = ("IA", "AI"), ["timer"] = ("Timer", "Timer"),
         ["midia"] = ("Mídia", "Media"), ["uso"] = ("Uso do PC", "PC usage"), ["privacidade"] = ("Câmera e microfone", "Camera and microphone"),
         ["atualizacao"] = ("Atualização", "Update"),
     };
@@ -645,8 +665,11 @@ internal sealed partial class JanelaDeConfiguracoes : Form
             var naoObjeto = _inicio.Modulos[id] is { } and not JsonObject;
             var cb = new CheckBox { Text = nome, Checked = ligado, AutoSize = true, Font = _fonteForte, UseMnemonic = false, Margin = new Padding(0, 0, 0, 0), Enabled = !naoObjeto };
             cartao.Controls.Add(cb);
-            cartao.Controls.Add(new Label { Text = id, AutoSize = true, ForeColor = Secundario, Font = _fontePequena, Margin = new Padding(20, 0, 0, 4), UseMnemonic = false });
-            var m = new ModuloNaTela { Id = id, Ligado = cb, Tipo = tipo };
+            var subLine = new Label { Text = id, AutoSize = true, ForeColor = Secundario, Font = _fontePequena, Margin = new Padding(20, 0, 0, 4), UseMnemonic = false };
+            cartao.Controls.Add(subLine);
+            var m = new ModuloNaTela { Id = id, Title = nome, Ligado = cb, SubLine = subLine, WasOn = ligado, Tipo = tipo };
+            // the bold name is part of the box, so a stray click on it turns the module off: the card says so before the save
+            cb.CheckedChanged += (_, _) => ShowLine(m);
             if (tipo != null)
             {
                 try
@@ -702,10 +725,20 @@ internal sealed partial class JanelaDeConfiguracoes : Form
 
     // ------------------------------------------------------------------ salvar
 
+    /// <summary>
+    /// The config in force. The core reads the file again a moment after a save: until it swaps its object, what counts
+    /// is what was just saved (a second Ctrl+S in that moment brought the old values back).
+    /// </summary>
+    private Config InForce()
+    {
+        var c = _atual();
+        return _saved != null && ReferenceEquals(c, _beforeSave) ? _saved : c;
+    }
+
     /// <summary>A config que a tela representa: parte da que vale agora e põe por cima só o que a tela edita.</summary>
     internal Config Coletar()
     {
-        var c = Copiar(_atual());
+        var c = Copiar(InForce());
         c.Colada = _colada.Checked;
         c.DistanciaDoTopo = (float)_distancia.Value;
         c.Tamanho = (float)_tamanho.Value;
@@ -757,7 +790,9 @@ internal sealed partial class JanelaDeConfiguracoes : Form
                 catch (Exception e) { Log.Escrever($"configurações: módulo {m.Id} fica como está no config.json: {e.Message}"); }
                 if (inst != null) Formulario.AplicarMudados(m.Campos, m.Iniciais, inst);
             }
-            c.Modulos[m.Id] = Formulario.Mesclar(original, inst == null ? null : m.Tipo, inst, m.Ligado.Checked);
+            // on or off is written only by the box the person moved: the window's picture of the others may be old by now
+            bool ligado = m.Moved ? m.Ligado.Checked : SwitchIn(c, m.Id) ?? m.Ligado.Checked;
+            c.Modulos[m.Id] = Formulario.Mesclar(original, inst == null ? null : m.Tipo, inst, ligado);
         }
         return c;
     }
@@ -766,11 +801,18 @@ internal sealed partial class JanelaDeConfiguracoes : Form
     {
         try
         {
-            _salvar(Coletar());
+            var off = SwitchedOff();
+            var before = _atual();
+            var c = Coletar();
+            _salvar(c);
+            (_saved, _beforeSave) = (c, before);
             // a janela fica aberta: o próximo salvar compara com o que acabou de ir, senão desfazer uma mudança não grava
             foreach (var m in _modulos) m.Iniciais = Formulario.Valores(m.Campos);
+            SyncSwitches(c);
             _sujo = false;
-            MostrarStatus(Lang.T("Salvo. A ilha já está usando.", "Saved. The island is already using it."));
+            string texto = Lang.T("Salvo. A ilha já está usando.", "Saved. The island is already using it.");
+            if (off.Count == 0) MostrarStatus(texto);
+            else MostrarStatus(texto + " " + Lang.T("Desligado agora: ", "Turned off now: ") + Names(off) + ".", 15000);
         }
         catch (Exception e)
         {
@@ -779,11 +821,70 @@ internal sealed partial class JanelaDeConfiguracoes : Form
         }
     }
 
-    private void MostrarStatus(string texto)
+    private void MostrarStatus(string texto, int ms = 5000)
     {
         _status.Text = texto;
         _limparStatus.Stop();
+        _limparStatus.Interval = ms;
         _limparStatus.Start();
+    }
+
+    // ------------------------------------------------------------------ modules on and off
+
+    /// <summary>The module's switch as the config has it; null when its section says nothing (a new module, a section that is not an object).</summary>
+    private static bool? SwitchIn(Config c, string id) =>
+        c.Modulos[id] is JsonObject s && s["ligado"] is JsonValue v && v.TryGetValue(out bool b) ? b : null;
+
+    /// <summary>
+    /// Every box nobody touched follows the config, so the window never shows (nor writes) a switch that changed
+    /// somewhere else after it opened. A touched box keeps what the person chose.
+    /// </summary>
+    internal void SyncSwitches(Config now)
+    {
+        bool building = _montando;
+        _montando = true;
+        try
+        {
+            foreach (var m in _modulos)
+            {
+                if (SwitchIn(now, m.Id) is not bool on) continue;
+                bool moved = m.Moved;
+                m.WasOn = on;
+                if (!moved) m.Ligado.Checked = on;
+                ShowLine(m);
+            }
+        }
+        finally { _montando = building; }
+    }
+
+    private static void ShowLine(ModuloNaTela m)
+    {
+        bool goesOff = m.Moved && !m.Ligado.Checked;
+        m.SubLine.Text = goesOff ? m.Id + ": " + Lang.T("vai desligar quando você salvar", "turns off when you save") : m.Id;
+        m.SubLine.ForeColor = goesOff ? Warning : Secundario;
+    }
+
+    /// <summary>The modules this window is about to turn off, by name.</summary>
+    internal List<string> SwitchedOff() => _modulos.Where(m => m.Moved && !m.Ligado.Checked).Select(m => m.Title).ToList();
+
+    /// <summary>The modules whose switch differs between two configs (only where both say it).</summary>
+    internal static List<(string Id, bool On)> SwitchesBetween(Config before, Config after)
+    {
+        var r = new List<(string, bool)>();
+        foreach (var kv in after.Modulos)
+            if (SwitchIn(after, kv.Key) is bool now && SwitchIn(before, kv.Key) is bool was && now != was) r.Add((kv.Key, now));
+        return r;
+    }
+
+    private static string Names(List<string> names) =>
+        names.Count <= 3 ? string.Join(", ", names) : string.Join(", ", names.Take(3)) + Lang.T($" e mais {names.Count - 3}", $" and {names.Count - 3} more");
+
+    /// <summary>The question asked when closing with changes, naming the modules that saving would turn off.</summary>
+    internal string CloseQuestion()
+    {
+        string texto = Lang.T("Salvar as mudanças antes de fechar?", "Save changes before closing?");
+        var off = SwitchedOff();
+        return off.Count == 0 ? texto : texto + "\n\n" + Lang.T("Isto desliga: ", "This turns off: ") + Names(off) + ".";
     }
 
     private void Sujou()
@@ -814,7 +915,7 @@ internal sealed partial class JanelaDeConfiguracoes : Form
     {
         base.OnFormClosing(e);
         if (e.Cancel || !_sujo || e.CloseReason == CloseReason.WindowsShutDown) return;
-        var r = MessageBox.Show(this, Lang.T("Salvar as mudanças antes de fechar?", "Save changes before closing?"), Lang.T("Configurações da Ilha", "Ilha settings"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+        var r = MessageBox.Show(this, CloseQuestion(), Lang.T("Configurações da Ilha", "Ilha settings"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
         if (r == DialogResult.Cancel) e.Cancel = true;
         else if (r == DialogResult.Yes) Salvar();
     }
@@ -909,5 +1010,8 @@ internal sealed partial class JanelaDeConfiguracoes : Form
     internal List<string> ListaDePrioridades => _listaPrioridades;
     internal ListBox ListaDeJogos => _jogos;
     internal IEnumerable<(string Id, CheckBox Ligado, List<CampoGerado> Campos)> ModulosNaTela => _modulos.Select(m => (m.Id, m.Ligado, m.Campos));
+    internal string LineOf(string id) => _modulos.First(m => m.Id == id).SubLine.Text;
+    internal string StatusText => _status.Text;
+    internal bool Dirty => _sujo;
     internal IEnumerable<(string Nome, CaixaDeAtalho Caixa)> CaixasDeAtalho => _atalhos.Select(a => (a.Nome, a.Caixa));
 }

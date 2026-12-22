@@ -7,6 +7,21 @@ using System.Threading;
 
 namespace Ilha.Claude;
 
+/// <summary>A text inside a JSON that another program wrote.</summary>
+internal static class JsonText
+{
+    /// <summary>
+    /// Empty when it is missing, is not a text, or cannot be read: JavaScript may cut a name in the middle of an emoji
+    /// and writes the half that is left, and .NET throws at it.
+    /// </summary>
+    public static string Of(JsonElement r, string name)
+    {
+        if (!r.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.String) return "";
+        try { return v.GetString() ?? ""; }
+        catch (InvalidOperationException) { return ""; }
+    }
+}
+
 /// <summary>
 /// Uma linha da fila de eventos que os hooks do Claude Code escrevem (um JSON por linha). Só os campos que a ilha usa;
 /// texto livre (fala, balão, título) nunca é guardado aqui, por privacidade.
@@ -52,11 +67,10 @@ internal sealed record Evento
                 Duracao = Numero(r, "duracao"),
             };
         }
-        catch (JsonException) { return null; }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return null; }
     }
 
-    private static string Texto(JsonElement r, string nome) =>
-        r.TryGetProperty(nome, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+    private static string Texto(JsonElement r, string nome) => JsonText.Of(r, nome);
 
     private static bool Logico(JsonElement r, string nome) =>
         r.TryGetProperty(nome, out var v) && v.ValueKind == JsonValueKind.True;
@@ -139,7 +153,7 @@ internal sealed class VigiaDaFila : IDisposable
     private readonly string _arquivo;
     private readonly Action<List<Evento>, bool> _chegaram;
     private readonly LeitorDeFila _leitor = new();
-    private readonly FileSystemWatcher? _vigia;
+    private readonly SteadyWatcher? _vigia;
     private readonly Timer _espera;
     private readonly object _trava = new();
     private bool _primeira = true;
@@ -150,29 +164,31 @@ internal sealed class VigiaDaFila : IDisposable
     {
         _arquivo = Path.GetFullPath(arquivo);
         _chegaram = chegaram;
-        _espera = new Timer(_ => Ler(), null, Timeout.Infinite, Timeout.Infinite);
-        var pasta = Path.GetDirectoryName(_arquivo);
-        if (pasta != null && Directory.Exists(pasta))
+        _espera = new Timer(_ =>
         {
-            _vigia = new FileSystemWatcher(pasta, Path.GetFileName(_arquivo))
-            {
-                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName | NotifyFilters.CreationTime,
-                InternalBufferSize = 16384,
-            };
-            _vigia.Changed += (_, _) => Agendar();
-            _vigia.Created += (_, _) => { lock (_trava) _leitor.Recomecar(); Agendar(); };
-            _vigia.Renamed += (_, _) => { lock (_trava) _leitor.Recomecar(); Agendar(); };
-            _vigia.Error += (_, e) => { Log.Escrever("claude: vigia da fila perdeu eventos: " + e.GetException().Message); Agendar(); };
-            _vigia.EnableRaisingEvents = true;
-        }
-        else Log.Escrever("claude: a pasta da fila de eventos não existe");
+            // on this thread an exception would take the whole island down
+            try { Ler(); }
+            catch (Exception e) { Log.Escrever("claude: fila de eventos não lida: " + e.Message); }
+        }, null, Timeout.Infinite, Timeout.Infinite);
+        var pasta = Path.GetDirectoryName(_arquivo);
+        if (pasta != null)
+            _vigia = new SteadyWatcher("claude", pasta, Path.GetFileName(_arquivo),
+                NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.FileName | NotifyFilters.CreationTime, FileChanged, buffer: 16384);
         // a primeira leitura monta o estado das sessões com o histórico, sem alerta
         _espera.Change(0, Timeout.Infinite);
     }
 
+    private void FileChanged(FileSystemEventArgs? e)
+    {
+        // born, swapped, or events were lost (null): the next reading starts over and skips what it has already told
+        if (e is not { ChangeType: WatcherChangeTypes.Changed }) lock (_trava) _leitor.Recomecar();
+        Agendar();
+    }
+
     private void Agendar()
     {
-        if (!_fechado) _espera.Change(40, Timeout.Infinite);
+        try { if (!_fechado) _espera.Change(40, Timeout.Infinite); }
+        catch (ObjectDisposedException) { }
     }
 
     private void Ler()
@@ -204,7 +220,7 @@ internal sealed class VigiaDaFila : IDisposable
     public void Dispose()
     {
         lock (_trava) _fechado = true;
-        if (_vigia != null) { _vigia.EnableRaisingEvents = false; _vigia.Dispose(); }
+        _vigia?.Dispose();
         _espera.Dispose();
     }
 }

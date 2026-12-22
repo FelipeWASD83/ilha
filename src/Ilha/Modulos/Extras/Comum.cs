@@ -37,16 +37,19 @@ internal static class PastaConhecida
 /// <summary>Lista de processos pela foto Toolhelp: só o nome do .exe e o pid, sem abrir handle em processo nenhum.</summary>
 internal static class Processos
 {
-    public static List<(uint Pid, string Exe)> Listar()
+    public static List<(uint Pid, string Exe)> Listar() => WithParents().ConvertAll(p => (p.Pid, p.Exe));
+
+    /// <summary>The same list with who started each one (the parent may be gone already, and its pid taken by another).</summary>
+    public static List<(uint Pid, uint Parent, string Exe)> WithParents()
     {
-        var r = new List<(uint, string)>();
+        var r = new List<(uint, uint, string)>();
         var snap = Nativo.CreateToolhelp32Snapshot(Nativo.TH32CS_SNAPPROCESS, 0);
         if (snap == IntPtr.Zero || snap == new IntPtr(-1)) return r;
         try
         {
             var e = new Nativo.PROCESSENTRY32W { dwSize = (uint)Marshal.SizeOf<Nativo.PROCESSENTRY32W>() };
             if (!Nativo.Process32FirstW(snap, ref e)) return r;
-            do r.Add((e.th32ProcessID, e.szExeFile ?? "")); while (Nativo.Process32NextW(snap, ref e));
+            do r.Add((e.th32ProcessID, e.th32ParentProcessID, e.szExeFile ?? "")); while (Nativo.Process32NextW(snap, ref e));
         }
         finally { Nativo.CloseHandle(snap); }
         return r;

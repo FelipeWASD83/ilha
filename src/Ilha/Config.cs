@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -80,7 +81,27 @@ public sealed class Config
     // menu entries hidden from the main menu (by id); the module keeps working, only its tile goes away
     [JsonPropertyName("menuEscondido")] public List<string> MenuEscondido { get; set; } = new();
     // ordem entre as atividades; alerta não entra: ele sempre passa por cima de todas
-    [JsonPropertyName("prioridades")] public List<string> Prioridades { get; set; } = new() { "volume", "claude", "ia", "timer", "midia", "uso" };
+    [JsonPropertyName("prioridades")] public List<string> Prioridades { get; set; } = new() { "volume", "claude", "codex", "ia", "timer", "midia", "uso" };
+    // activities that came after the first versions (4.7.0: Codex, next to Claude Code). A saved order does not have them,
+    // so each one goes into it once; prioridadesOferecidas remembers that, and one taken out by hand stays out.
+    private static readonly (string Type, string After)[] NewPriorities = { ("codex", "claude") };
+    [JsonPropertyName("prioridadesOferecidas")] public List<string> OfferedPriorities { get; set; } = new();
+
+    /// <summary>Puts the newer activities into the order, once each. True when something changed (the caller saves).</summary>
+    internal bool AddNewPriorities()
+    {
+        bool changed = false;
+        foreach (var (type, after) in NewPriorities)
+        {
+            if (OfferedPriorities.Contains(type, StringComparer.OrdinalIgnoreCase)) continue;
+            OfferedPriorities.Add(type);
+            changed = true;
+            if (Prioridades.Contains(type, StringComparer.OrdinalIgnoreCase)) continue;
+            int i = Prioridades.FindIndex(p => string.Equals(p, after, StringComparison.OrdinalIgnoreCase));
+            Prioridades.Insert(i < 0 ? Prioridades.Count : i + 1, type);
+        }
+        return changed;
+    }
     // nome do .exe (com ou sem ".exe"), sem diferença de maiúscula
     [JsonPropertyName("jogosCompetitivos")] public List<string> JogosCompetitivos { get; set; } = new()
     {
@@ -142,6 +163,7 @@ public sealed class Config
             c.Prioridades ??= new();
             c.JogosCompetitivos ??= new();
             c.JogosOferecidos ??= new();
+            c.OfferedPriorities ??= new();
             c.ModoCompetitivo = ModosCompetitivos.Normalizar(c.ModoCompetitivo);
             c.AppsDeConteudo ??= new();
             if (c.OciosaAntiga is bool antiga) { c.PilulaVazia = antiga; c.OciosaAntiga = null; }
@@ -167,13 +189,17 @@ public sealed class Config
         {
             var nova = new Config();
             nova.AcrescentarJogosNovos();
+            nova.AddNewPriorities();
             nova.Salvar();
             return nova;
         }
         var c = TentarLer(out var erro);
         if (c != null)
         {
-            if (c.AcrescentarJogosNovos()) { Log.Escrever("config: jogos competitivos novos acrescentados à lista"); c.Salvar(); }
+            bool games = c.AcrescentarJogosNovos(), order = c.AddNewPriorities();
+            if (games) Log.Escrever("config: jogos competitivos novos acrescentados à lista");
+            if (order) Log.Escrever("config: atividades novas acrescentadas às prioridades");
+            if (games || order) c.Salvar();
             return c;
         }
         try { File.Copy(Arquivo, Arquivo + ".estragada", true); } catch { }

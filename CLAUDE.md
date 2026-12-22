@@ -56,8 +56,9 @@ and the points that matter are here.
 
 ## Language (1.0.0)
 
-- **`Lang`** (`Lang.cs`): every user-facing text is written as `Lang.T("português", "English")`. Logs, code
-  identifiers and code comments stay in Portuguese (owner's decision). Dates and numbers shown to the user use
+- **`Lang`** (`Lang.cs`): every user-facing text is written as `Lang.T("português", "English")`. Log lines and the
+  config keys stay in Portuguese; new code (identifiers, comments, test names) is in English and what is already in
+  Portuguese is not translated (his rule since 01/11/2026). Dates and numbers shown to the user use
   `Lang.Culture` (pt-BR or en-US).
 - **Choice**: the config key `language` (`"auto"`, `"pt"` or `"en"`, default `"auto"`). `auto` is Portuguese when the
   Windows display language is Portuguese and English otherwise. The settings window has the selector (Language:
@@ -776,6 +777,38 @@ and the points that matter are here.
 - **Claude limit card**: no `five_hour` in the status line (the Ultra plan, his since 07/11/2026, has only the weekly
   limit) = no "Sessão de 5 horas" row and a shorter card; `_montado` remembers (empty, with session) to rebuild when it
   changes.
+
+## 4.7.0: Claude Code back, and Codex (his request on 22/12/2026)
+
+- **Why Claude Code had gone:** `modulos.claude.ligado` was `false` since 14/12/2026 17:06:46, saved by the settings
+  window (`ilha.log.1`). There the title of a module IS its box, and every save wrote all of them from what was on
+  screen, with no word about what went off. Now only a box the person moved is written (`Moved`, `SwitchIn`), the
+  others follow the config (`SyncSwitches`), and a save that turns something off says so (window and log). Never write
+  `ligado` from a snapshot.
+- **Claude Code with no hooks:** `~/.claude/sessions/*.json` alone is enough (busy, idle, waiting and what for);
+  `arquivoEventos` only adds the step. Sessions of a program (`entrypoint` `sdk-*`, `mcp`...) do not show by their file
+  alone, and the ones of a terminal or an editor have no chips: the bridge only reaches the app.
+- **The Claude app changes its screen without warning.** Read on 22/12/2026 (19.39161.7): the window title is
+  `<session> — Claude`, the model button ends with a badge (`Modelo: Opus 5.6 Máx Uso de 5× ou mais`), and the
+  permission mode is a line of text plus a quick button ("Alternar para Automático"), its list now inside the "+" menu.
+  `Ponte.cs` reads the old and the new. If the card says the app is not open and it is, start with
+  `Ilha.exe --ponte-claude ler`. **Not tested live:** switching the permission mode through the "+" menu.
+- **Codex** (`Modulos/Codex/`, id `codex`), only from files, all read only: the lock files in
+  `~/.codex/thread-writer-locks` (since August 2026, held while a program has that thread open) say who is open; the
+  thread's rollout in `~/.codex/sessions` says the turn and the step. **`FileSystemWatcher` says nothing about a file
+  that stays open**, so a read oplock on the rollout tells when it grows (`AppendWatch.cs`). The format is internal to
+  Codex: every field is optional and an unknown line is skipped. **Never open its SQLite databases**: even `mode=ro`
+  leaves `-wal` and `-shm` files next to them. An approval is never written to disk: "asks for permission" is an
+  inference (a command that may need one, and no program started by Codex), only asked of Windows about `codex` and its
+  children. Not seen: a Codex older than the locks, `--ephemeral`. Left out on purpose: `codex exec`, subagents, MCP.
+- **What another program writes can close the island.** An exception in a timer or pool callback ends the process, so each
+  one catches everything and logs. `JsonElement.GetString()` throws `InvalidOperationException` (not `JsonException`) on
+  half an emoji, and that is what JavaScript leaves when it cuts a name: read those texts with `JsonText.Of`.
+- **Tests:** `Offscreen.Scenes` draws scenes into a PNG with no window (`%TEMP%\ilha-codex-pt.png`, `ilha-codex-en.png`,
+  `ilha-claude.png`). `--testar` posts to the interface thread: a test that waits pumps `Application.DoEvents()`.
+- **Do Not Disturb reads on all the time on his PC**, and the notices of Claude Code and Codex are not `Importante`: with
+  `respeitarNaoPerturbe` on, only the pill shows there. Kept as it was (he asked for the same rules).
+- **Not seen live:** a real Codex turn on the installed island, and any of this on the real screen (he was using the PC).
 
 ## 4.6.0: Acervo bar (his request on 10/12/2026)
 

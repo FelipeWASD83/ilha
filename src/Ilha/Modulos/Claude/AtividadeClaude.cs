@@ -13,7 +13,8 @@ namespace Ilha.Claude;
 /// O Claude Code na ilha: a sessão mais recente em andamento (ou a que pede permissão), com a logo animada como no
 /// ClaudeDeMentira (entrada e loop trabalhando, bola e bolinhas pensando, saída e pulso esperando ou ao terminar).
 /// O cartão mostra o projeto, o que ele está fazendo, os botões de modelo, esforço e mensagem (pela ponte com o app),
-/// os botões de permitir e negar quando tem um pedido, e as outras sessões em andamento.
+/// os botões de permitir e negar quando tem um pedido, e as outras sessões em andamento. A session in a terminal or an
+/// editor has no chips: the bridge only reaches the desktop app.
 /// </summary>
 internal sealed class AtividadeClaude : Atividade
 {
@@ -58,6 +59,7 @@ internal sealed class AtividadeClaude : Atividade
         _ponte = ponte;
         _agora = agora;
         _cfg = cfg;
+        _pill = new AgentPill(CompactNow);
         _tirarAviso.Tick += (_, _) => { _tirarAviso.Stop(); _aviso = null; Atualizar(); };
         S.Entrada.Mudou += EntradaMudou;
     }
@@ -88,42 +90,14 @@ internal sealed class AtividadeClaude : Atividade
 
     private PedidoPermissao? PedidoDe(Sessao? s) => s?.Pedidos.FirstOrDefault();
 
-    // what the pill shows: step, project and color; a change animates instead of just being redrawn
-    private readonly record struct CompactLine(string Status, string Project, Color4 Color);
-    private readonly List<(Palco P, Cena Cena, Superficie Surface)> _compactLayers = new();
-    private CompactLine? _compactShown;
+    private readonly AgentPill _pill;
 
-    private CompactLine? CompactNow()
+    private AgentPill.Line? CompactNow()
     {
         var s = Mostrada;
         if (s == null) return null;
-        var cor = PedidoDe(s) != null ? Cor.Coral : s.Fase is Fase.Terminou or Fase.Parada ? Cor.Secundario : Cor.Branco;
-        return new CompactLine(Status(s), Projeto(s), cor);
-    }
-
-    private static void DrawCompact(Palco p, ID2D1DeviceContext dc, Vector2 t, CompactLine line)
-    {
-        var tam = p.Texto.Medir(line.Status, 13);
-        float l = MathF.Min(tam.X, 160);
-        p.Texto.Desenhar(dc, line.Status, new Vector2(t.X - l, (t.Y - tam.Y) / 2), 13, line.Color, largura: 160);
-        float sobra = t.X - l - 8 - 34;
-        if (sobra > 24)
-        {
-            var tp = p.Texto.Medir(line.Project, 13, FontWeight.Normal);
-            float lp = MathF.Min(tp.X, sobra);
-            p.Texto.Desenhar(dc, line.Project, new Vector2(t.X - l - 8 - lp, (t.Y - tp.Y) / 2), 13, Cor.Secundario, FontWeight.Normal, largura: sobra);
-        }
-    }
-
-    /// <summary>The step text on the pill changed: the old one goes up and fades, the new one comes from below.</summary>
-    private void AnimateCompactChange()
-    {
-        var now = CompactNow();
-        var old = _compactShown;
-        _compactShown = now;
-        if (old is not { } o || now is not { } n || o == n || o.Status == n.Status && o.Project == n.Project) return;
-        foreach (var (p, cena, surface) in _compactLayers.ToArray())
-            ContentSwap.Play(p, cena, surface, (dc, t) => DrawCompact(p, dc, t, o), new Vector2(0, -1), 14, 300);
+        var cor = s.NeedsPerson ? Cor.Coral : s.Fase is Fase.Terminou or Fase.Parada ? Cor.Secundario : Cor.Branco;
+        return new AgentPill.Line(Status(s), Projeto(s), cor);
     }
 
     /// <summary>Chamado pelo módulo a cada mudança: liga, desliga, troca a logo e redesenha só o que mudou.</summary>
@@ -141,8 +115,8 @@ internal sealed class AtividadeClaude : Atividade
         AjustarLogo(s);
         if (!Ativa) { _assinatura = Assinatura(); Ligar(); return; }
         var a = Assinatura();
-        if (a != _assinatura) { _assinatura = a; _compactShown = CompactNow(); MudouTamanho(); }
-        else { AnimateCompactChange(); Redesenhar(); }
+        if (a != _assinatura) { _assinatura = a; _pill.Settle(); MudouTamanho(); }
+        else { _pill.Animate(); Redesenhar(); }
     }
 
     private string Assinatura()
@@ -150,8 +124,11 @@ internal sealed class AtividadeClaude : Atividade
         var s = Mostrada;
         int outras = Outras(s).Count;
         // qual pedido, não só se tem: o segundo da mesma sessão assumindo refaz os botões ligados a ele
-        return $"{_modo}|{s?.Id}|{PedidoDe(s)?.Numero ?? 0}|{outras}|{_aviso != null}|{_opcoesDoApp.Count}";
+        return $"{_modo}|{s?.Id}|{PedidoDe(s)?.Numero ?? 0}|{outras}|{_aviso != null}|{_opcoesDoApp.Count}|{HasChips(s)}";
     }
+
+    /// <summary>Model, effort, permission mode and message: only for a session the bridge can reach.</summary>
+    private static bool HasChips(Sessao? s) => s is { OutsideApp: false };
 
     private List<Sessao> Outras(Sessao? s) => _m.Ordenadas().Where(x => x != s).Take(3).ToList();
 
@@ -221,9 +198,6 @@ internal sealed class AtividadeClaude : Atividade
 
     // ------------------------------------------------------------------ cenas
 
-    // largura fixa: o texto muda a cada ferramenta, e mudar a largura refaria a cena (com transição) toda hora
-    private const float LARGURA_COMPACTA = 240;
-
     protected override Cena Montar(Palco p, Forma f)
     {
         switch (f)
@@ -236,16 +210,9 @@ internal sealed class AtividadeClaude : Atividade
             }
             case Forma.Compacta:
             {
-                var c = p.NovaCena(new Vector2(LARGURA_COMPACTA, 24));
+                var c = p.NovaCena(AgentPill.Size);
                 NovaLogo(p, c, Vector2.Zero, 24);
-                var texto = p.Desenho(c, Vector2.Zero, c.Tamanho, (dc, t) =>
-                {
-                    if (CompactNow() is { } line) DrawCompact(p, dc, t, line);
-                });
-                var item = (p, c, texto);
-                _compactLayers.Add(item);
-                c.AoSoltar += () => _compactLayers.Remove(item);
-                _compactShown = CompactNow();
+                _pill.AddTo(p, c);
                 return c;
             }
             default:
@@ -284,7 +251,7 @@ internal sealed class AtividadeClaude : Atividade
                 altura = y + 64;
                 break;
             default:
-                altura = y + (pedido != null ? 82 : 46) + 68 + (_aviso != null ? 20 : 0) + (outras.Count > 0 ? 8 + outras.Count * 22 : 0);
+                altura = y + (pedido != null ? 82 : 46) + (HasChips(s) ? 68 : 0) + (_aviso != null ? 20 : 0) + (outras.Count > 0 ? 8 + outras.Count * 22 : 0);
                 break;
         }
 
@@ -299,7 +266,7 @@ internal sealed class AtividadeClaude : Atividade
         });
 
         // abriu o cartão de verdade (não a chegada): lê modelo e esforço no app, se faz tempo
-        if (s != null && _modo == Modo.Normal && S.Ilha.Expandida == this) LerDoAppSePreciso(s);
+        if (s != null && HasChips(s) && _modo == Modo.Normal && S.Ilha.Expandida == this) LerDoAppSePreciso(s);
 
         var lido = s != null && s.Nome.Length > 0 && _lidos.TryGetValue(s.Nome, out var li) ? li.Painel : null;
 
@@ -390,17 +357,20 @@ internal sealed class AtividadeClaude : Atividade
                         yy += 46;
                     }
                     // modelo, esforço e mensagem
-                    var lm = sm.Nome.Length > 0 && _lidos.TryGetValue(sm.Nome, out var lx) ? lx.Painel : null;
-                    string tm = lm?.Modelo is { Length: > 0 } mo ? mo : _lendo ? Lang.T("Lendo…", "Reading…") : Lang.T("Modelo", "Model");
-                    string te = lm != null && BotaoDoModelo.Rotulo(lm.Nivel, lm.Ultracode, lm.Esforco) is { } es ? CaberEsforco(p, es, CHIP_ESFORCO.Width - 32)
-                        : _lendo ? "…" : Lang.T("Esforço", "Effort");
-                    string tperm = ModosDePermissao.DoBotao(lm?.Permissao) is { } modo ? ModosDePermissao.Rotulo(modo)
-                        : lm?.Permissao is { Length: > 0 } outro ? outro : _lendo ? "…" : Lang.T("Permissões", "Permissions");
-                    Chip(p, dc, CHIP_MODELO with { Y = yy }, tm, Cor.Fraco, Cor.Branco, true);
-                    Chip(p, dc, CHIP_ESFORCO with { Y = yy }, te, Cor.Fraco, Cor.Branco, true);
-                    Chip(p, dc, CHIP_PERMISSAO with { Y = yy + 34 }, tperm, Cor.Fraco, Cor.Branco, true);
-                    Chip(p, dc, CHIP_MENSAGEM with { Y = yy + 34 }, Lang.T("Mensagem", "Message"), Cor.Fraco, Cor.Branco, false);
-                    yy += 68;
+                    if (HasChips(sm))
+                    {
+                        var lm = sm.Nome.Length > 0 && _lidos.TryGetValue(sm.Nome, out var lx) ? lx.Painel : null;
+                        string tm = lm?.Modelo is { Length: > 0 } mo ? mo : _lendo ? Lang.T("Lendo…", "Reading…") : Lang.T("Modelo", "Model");
+                        string te = lm != null && BotaoDoModelo.Rotulo(lm.Nivel, lm.Ultracode, lm.Esforco) is { } es ? CaberEsforco(p, es, CHIP_ESFORCO.Width - 32)
+                            : _lendo ? "…" : Lang.T("Esforço", "Effort");
+                        string tperm = ModosDePermissao.DoBotao(lm?.Permissao) is { } modo ? ModosDePermissao.Rotulo(modo)
+                            : lm?.Permissao is { Length: > 0 } outro ? outro : _lendo ? "…" : Lang.T("Permissões", "Permissions");
+                        Chip(p, dc, CHIP_MODELO with { Y = yy }, tm, Cor.Fraco, Cor.Branco, true);
+                        Chip(p, dc, CHIP_ESFORCO with { Y = yy }, te, Cor.Fraco, Cor.Branco, true);
+                        Chip(p, dc, CHIP_PERMISSAO with { Y = yy + 34 }, tperm, Cor.Fraco, Cor.Branco, true);
+                        Chip(p, dc, CHIP_MENSAGEM with { Y = yy + 34 }, Lang.T("Mensagem", "Message"), Cor.Fraco, Cor.Branco, false);
+                        yy += 68;
+                    }
                     if (_aviso != null)
                     {
                         p.Texto.Desenhar(dc, _aviso, new Vector2(0, yy - 2), 12, _avisoErro ? Cor.Vermelho : Cor.Secundario, FontWeight.Normal, largura: L);
@@ -411,7 +381,7 @@ internal sealed class AtividadeClaude : Atividade
                         yy += 8;
                         foreach (var o in outras)
                         {
-                            var corPonto = PedidoDe(o) != null ? Cor.Coral : o.Trabalhando ? Cor.Verde : Cor.Secundario;
+                            var corPonto = o.NeedsPerson ? Cor.Coral : o.Trabalhando ? Cor.Verde : Cor.Secundario;
                             Icone.Circulo(dc, new Vector2(4, yy + 9), 3.5f, corPonto);
                             var tp = p.Texto.Medir(Projeto(o), 13);
                             float lp = MathF.Min(tp.X, 130);
@@ -488,11 +458,15 @@ internal sealed class AtividadeClaude : Atividade
                         yy += 82;
                     }
                     else yy += 46;
-                    botoes.Add(new Botao { Area = CHIP_MODELO with { Y = yy }, Acao = () => AbrirLista(Modo.Modelos) });
-                    botoes.Add(new Botao { Area = CHIP_ESFORCO with { Y = yy }, Acao = () => AbrirLista(Modo.Esforcos) });
-                    botoes.Add(new Botao { Area = CHIP_PERMISSAO with { Y = yy + 34 }, Acao = () => AbrirLista(Modo.Permissoes) });
-                    botoes.Add(new Botao { Area = CHIP_MENSAGEM with { Y = yy + 34 }, Acao = AbrirMensagem });
-                    yy += 68 + (_aviso != null ? 20 : 0);
+                    if (HasChips(s))
+                    {
+                        botoes.Add(new Botao { Area = CHIP_MODELO with { Y = yy }, Acao = () => AbrirLista(Modo.Modelos) });
+                        botoes.Add(new Botao { Area = CHIP_ESFORCO with { Y = yy }, Acao = () => AbrirLista(Modo.Esforcos) });
+                        botoes.Add(new Botao { Area = CHIP_PERMISSAO with { Y = yy + 34 }, Acao = () => AbrirLista(Modo.Permissoes) });
+                        botoes.Add(new Botao { Area = CHIP_MENSAGEM with { Y = yy + 34 }, Acao = AbrirMensagem });
+                        yy += 68;
+                    }
+                    if (_aviso != null) yy += 20;
                     if (outras.Count > 0)
                     {
                         yy += 8;
@@ -571,7 +545,8 @@ internal sealed class AtividadeClaude : Atividade
             Fase.Terminou => s.Duracao > 0 ? Lang.T($"Levou {Neutro.Duracao(s.Duracao)}", $"Took {Neutro.Duracao(s.Duracao)}") : Lang.T("Pronto", "Done"),
             Fase.Parada => s.Duracao > 0 ? Lang.T($"Parou depois de {Neutro.Duracao(s.Duracao)} (Esc ou erro)", $"Stopped after {Neutro.Duracao(s.Duracao)} (Esc or error)") : Lang.T("Parou (Esc ou erro)", "Stopped (Esc or error)"),
             Fase.Esperando => Lang.T("Esperando desde ", "Waiting since ") + quando(s.FaseDesde),
-            _ => s.Inicio > 0 ? Lang.T("Trabalhando desde ", "Working since ") + quando(s.Inicio) : Lang.T("Trabalhando", "Working"),
+            // with only the session file the line above already says "Trabalhando"
+            _ => s.Inicio <= 0 ? Lang.T("Trabalhando", "Working") : (s.LastFromQueue > 0 ? Lang.T("Trabalhando desde ", "Working since ") : Lang.T("Desde ", "Since ")) + quando(s.Inicio),
         };
     }
 

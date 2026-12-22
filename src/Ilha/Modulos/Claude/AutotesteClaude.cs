@@ -41,8 +41,15 @@ internal static class AutotesteClaude
         Bloco("texto neutro", TextoNeutro);
         Bloco("máquina de estados", Maquina);
         Bloco("permissão na máquina", PermissaoNaMaquina);
+        Bloco("session files alone", FilesAlone);
+        Bloco("waiting, from the files", Waiting);
+        Bloco("sources and models", SourcesAndModels);
+        Bloco("folder watcher that outlives the folder", Steady);
+        Bloco("session folder (real files)", SessionFolder);
         Bloco("arquivo de sessão", ArquivoSessao);
         Bloco("botão do modelo", Botao);
+        Bloco("app of December 2026", AppOfDecember2026);
+        Bloco("look", Look);
         Bloco("protocolo do pipe", Protocolo);
         Bloco("pipe de ponta a ponta", PipeDePontaAPonta);
         Bloco("hook em python", HookPython);
@@ -94,6 +101,7 @@ internal static class AutotesteClaude
         Ok(Evento.Ler("") == null && Evento.Ler("{quebrado") == null && Evento.Ler("[1,2]") == null, "linha vazia, JSON quebrado e não objeto viram null");
         Ok(Evento.Ler("{\"tipo\":\"ouvindo\"}") == null && Evento.Ler("{\"t\":5}") == null, "sem hora ou sem tipo não é evento");
         Ok(Evento.Ler("{\"t\":7,\"tipo\":\"notificacao\",\"sessao\":\"x\",\"aviso\":\"permission_prompt\",\"titulo\":\"t\",\"texto\":\"u\"}")!.Aviso == "permission_prompt", "aviso da notificação");
+        Ok(Evento.Ler("{\"t\":8,\"tipo\":\"rodando\",\"sessao\":\"x\",\"detalhe\":\"ab\\ud83d\"}") is { Tipo: "rodando", Sessao: "x", Detalhe: "" }, "a text cut in the middle of an emoji: only that text is lost");
     }
 
     private static MemoryStream Fluxo(string texto) { var m = new MemoryStream(); var b = Encoding.UTF8.GetBytes(texto); m.Write(b); return m; }
@@ -356,11 +364,328 @@ internal static class AutotesteClaude
             $"Permitir surdo nos primeiros {PedidoPermissao.CarenciaMs} ms depois de aparecer, livre depois");
     }
 
+    // ------------------------------------------------------------------ 4.7.0: the session files are enough
+
+    private static ArquivoDeSessao Doc(double at, string status, string waitingFor = "", string id = "s", string entry = "claude-desktop") =>
+        new() { SessaoId = id, Status = status, StatusEm = at, EsperandoPor = waitingFor, Entrypoint = entry, Cwd = @"C:\work\" + id };
+
+    private static void FilesAlone()
+    {
+        var m = new Sessoes();
+        m.AplicarArquivo(Doc(100, "busy"), 100);
+        var s = m.Pegar("s")!;
+        Ok(m.Principal() == s && s.Fase == Fase.Trabalhando && s.Texto == "Trabalhando" && s.Inicio == 100 && s.Projeto == "s", "files only: a busy session shows, with the project and since when");
+        m.Tique(160);
+        Ok(s.Texto == "Trabalhando" && m.ProximoPrazo() == null, "files only: a long turn stays on, with nothing to check on a clock");
+        m.AplicarArquivo(Doc(160, "idle"), 160);
+        Ok(m.Tique(161).Terminaram.Count == 0 && m.Principal() == s, "files only: 1 s idle is not the end yet");
+        var end = m.Tique(163.1);
+        Ok(end.Terminaram.Count == 1 && Math.Abs(end.Terminaram[0].Duracao - 60) < 0.01 && m.Principal() == null && s.Fase == Fase.Terminou, "files only: the end is announced with the right duration and leaves the island");
+        m.AplicarArquivo(Doc(200, "busy"), 200);
+        Ok(m.Principal() == s && s.Inicio == 200, "files only: the next turn shows again");
+        m.AplicarArquivo(Doc(201.2, "idle"), 201.2);
+        Ok(m.Tique(205).Terminaram.Count == 0 && m.Principal() == null, "files only: a turn under 2 s is not announced");
+
+        var m2 = new Sessoes();
+        m2.AplicarArquivo(Doc(100, "busy"), 100);
+        m2.AplicarArquivo(Doc(110, "idle"), 110);
+        m2.AplicarArquivo(Doc(111.5, "busy"), 111.5);
+        Ok(m2.Tique(114).Terminaram.Count == 0 && m2.Pegar("s")!.Inicio == 111.5, "files only: a new message right after the answer starts another turn, with no notice");
+        m2.AplicarArquivo(Doc(130, "idle"), 130);
+        Ok(m2.Tique(133.1).Terminaram is [var (_, d2)] && Math.Abs(d2 - 18.5) < 0.01, "files only: that turn ends with its own duration");
+        // the file was read late: the new "busy" is from before the end was settled
+        m2.AplicarArquivo(Doc(132, "busy"), 134);
+        Ok(m2.Principal()?.Inicio == 132, "files only: a busy written before the end was settled still counts");
+
+        // sessions the queue knows
+        var q = new Sessoes();
+        q.Aplicar(Ev(100, "ouvindo"), false);
+        q.Aplicar(Ev(120, "terminou"), false);
+        q.AplicarArquivo(Doc(130, "busy"), 130);
+        Ok(q.Pegar("s")!.Texto == "Pensando", "known by the queue: busy with no event is thinking, as before");
+        q.AplicarArquivo(Doc(134, "idle"), 134);
+        Ok(q.Tique(138).Terminaram.Count == 0, "known by the queue: a short turn it says nothing about (a slash command) stays quiet");
+        q.AplicarArquivo(Doc(140, "busy"), 140);
+        q.AplicarArquivo(Doc(155, "idle"), 155);
+        Ok(q.Tique(158.1).Terminaram is [var (_, dq)] && dq == 15, "the queue went silent: the file announces the end on its own");
+        var early = new Sessoes();
+        early.AplicarArquivo(Doc(99.8, "busy"), 99.8);
+        early.Aplicar(Ev(100, "ouvindo"), false);
+        early.AplicarArquivo(Doc(130, "idle"), 130);
+        Ok(early.Tique(133.1).Terminaram.Count == 0 && early.Pegar("s")!.Fase == Fase.Parada, "the queue spoke in this turn: no end from it means Esc or an error, as before");
+
+        // the island opening: the queue's history may arrive after the session file
+        var h = new Sessoes();
+        h.AplicarArquivo(Doc(100, "busy"), 200, silent: true);
+        h.Aplicar(Ev(50, "terminou"), true);
+        Ok(h.Principal() != null, "history older than the file's last word does not hide a working session");
+        h.Aplicar(Ev(105, "rodando", detalhe: "Build"), true);
+        Ok(h.Principal()?.Texto == "Build", "history newer than it tells the step");
+        h.Aplicar(Ev(60, "fim"), true);
+        Ok(h.Principal() != null, "an end from before the session was opened again does not take it out");
+        h.Aplicar(Ev(210, "fim"), false);
+        Ok(h.Pegar("s") == null, "a real end does");
+
+        // who shows on the file alone
+        var p = new Sessoes();
+        p.AplicarArquivo(Doc(100, "busy", id: "script", entry: "sdk-cli"), 100);
+        p.AplicarArquivo(Doc(100, "busy", id: "term", entry: "cli"), 100);
+        p.AplicarArquivo(Doc(100, "busy", id: "app"), 100);
+        p.AplicarArquivo(Doc(100, "busy", id: "old", entry: ""), 100);
+        Ok(p.Pegar("script") == null && p.Ordenadas().Count == 3, "a run of a script (claude -p, Agent SDK) does not show by its file alone");
+        Ok(p.Pegar("term")!.OutsideApp && !p.Pegar("app")!.OutsideApp && !p.Pegar("old")!.OutsideApp, "a terminal session has no button of the desktop app");
+        p.Aplicar(Ev(101, "ouvindo", "script"), false);
+        p.AplicarArquivo(Doc(101.5, "busy", id: "script", entry: "sdk-cli"), 101.5);
+        Ok(p.Pegar("script") is { OutsideApp: true } && p.Ordenadas().Count == 4, "a run of a script the queue tells of shows, as before");
+        p.AplicarArquivo(Doc(90, "idle", id: "app"), 102);
+        Ok(p.Pegar("app")!.Status == "busy", "an older file of the same session (left by another process) changes nothing");
+
+        var shell = ArquivoDeSessao.Ler("{\"sessionId\":\"x\",\"status\":\"shell\",\"statusUpdatedAt\":5000,\"entrypoint\":\"cli\",\"kind\":\"interactive\"}")!;
+        Ok(shell.Status == "idle" && shell.StatusEm == 5 && !shell.Headless, "\"shell\" (only a background command left) counts as finished");
+        Ok(ArquivoDeSessao.Ler("{\"sessionId\":\"x\",\"status\":\"busy\",\"kind\":\"daemon-worker\"}")!.Headless, "Claude Code's own background processes are not sessions");
+    }
+
+    private static void Waiting()
+    {
+        var m = new Sessoes();
+        m.AplicarArquivo(Doc(100, "busy"), 100);
+        m.AplicarArquivo(Doc(110, "waiting", "permission prompt"), 110);
+        var s = m.Pegar("s")!;
+        Ok(s.Fase == Fase.Esperando && s.Texto == "Pedindo permissão" && s.NeedsPerson && m.ProximoPrazo() == 112.5, "waiting for a permission: shown right away, the notice in 2.5 s");
+        Ok(m.Tique(111).PediuPermissaoSemPonte.Count == 0 && m.Tique(112.6).PediuPermissaoSemPonte.Count == 1 && m.Tique(120).PediuPermissaoSemPonte.Count == 0, "waiting for a permission: one notice, once");
+        m.AplicarArquivo(Doc(125, "busy"), 125);
+        Ok(!s.NeedsPerson && s.Fase == Fase.Trabalhando && s.Inicio == 100, "answered: back to work, in the same turn");
+        m.AplicarArquivo(Doc(140, "idle"), 140);
+        Ok(m.Tique(143.1).Terminaram is [var (_, d)] && d == 40, "the turn that waited ends with the whole duration");
+
+        var ask = new Sessoes();
+        ask.AplicarArquivo(Doc(100, "waiting", "input needed"), 100);
+        Ok(ask.Pegar("s") is { Texto: "Fez uma pergunta", Wait: WaitKind.Question } && ask.Tique(103).PediuPermissaoSemPonte.Count == 1, "waiting for an answer: a question, with its notice");
+        var dialog = new Sessoes();
+        dialog.AplicarArquivo(Doc(100, "waiting", "dialog open"), 100);
+        Ok(dialog.Pegar("s") is { Texto: "Esperando você", NeedsPerson: false } && dialog.ProximoPrazo() == null, "a dialog the person opened: shown, never a notice");
+        Ok(new[] { "sandbox request", "worker request", "goal proposal" }.All(w => Doc(1, "waiting", w).Wait == WaitKind.Permission) && Doc(1, "busy", "permission prompt").Wait == WaitKind.None, "the other requests that need a yes or no");
+
+        // with the permission hook installed, its alert (with buttons) is the only one
+        var pipe = new Sessoes();
+        pipe.AplicarArquivo(Doc(100, "busy"), 100);
+        pipe.AplicarArquivo(Doc(110, "waiting", "permission prompt"), 110);
+        var request = new PedidoPermissao { Sessao = "s", Ferramenta = "Bash", Chegou = 110.4 };
+        pipe.PedidoChegou(request);
+        Ok(pipe.Tique(115).PediuPermissaoSemPonte.Count == 0, "the request came through the hook: no second notice");
+        Ok(pipe.PedidoSaiu(request) && pipe.Pegar("s")!.NeedsPerson && pipe.Tique(160).PediuPermissaoSemPonte.Count == 0, "the hook gave up: still waiting, with no new notice");
+        var hookOnly = new Sessoes();
+        hookOnly.AplicarArquivo(Doc(100, "busy"), 100);
+        hookOnly.PedidoChegou(request);
+        hookOnly.PedidoSaiu(request);
+        Ok(hookOnly.Pegar("s")!.Texto == "Trabalhando", "answered before the file said waiting: back to work, not to a thinking nobody saw");
+
+        // with the queue telling the same wait
+        var late = new Sessoes();
+        late.Aplicar(Ev(100, "ouvindo"), false);
+        late.AplicarArquivo(Doc(110, "waiting", "input needed"), 110);
+        int alerts = late.Tique(112.6).PediuPermissaoSemPonte.Count + late.Aplicar(Ev(116, "notificacao", aviso: "permission_prompt"), false).PediuPermissaoSemPonte.Count + late.Tique(120).PediuPermissaoSemPonte.Count;
+        Ok(alerts == 1 && late.Pegar("s")!.Texto == "Fez uma pergunta", "the queue tells the same wait later: one notice in all, and the text stays");
+        var soon = new Sessoes();
+        soon.AplicarArquivo(Doc(110, "waiting", "permission prompt"), 110);
+        alerts = soon.Aplicar(Ev(111, "notificacao", aviso: "permission_prompt"), false).PediuPermissaoSemPonte.Count + soon.Tique(114).PediuPermissaoSemPonte.Count;
+        var first = new Sessoes();
+        int queueFirst = first.Aplicar(Ev(110, "notificacao", aviso: "permission_prompt"), false).PediuPermissaoSemPonte.Count;
+        first.AplicarArquivo(Doc(110.2, "waiting", "permission prompt"), 110.2);
+        queueFirst += first.Tique(114).PediuPermissaoSemPonte.Count;
+        Ok(alerts == 1 && queueFirst == 1 && first.Pegar("s")!.NeedsPerson, "the queue tells it sooner, or first: still one notice");
+
+        var open = new Sessoes();
+        open.AplicarArquivo(Doc(100, "waiting", "permission prompt"), 200, silent: true);
+        open.AplicarArquivo(Doc(100, "waiting", "permission prompt"), 201);
+        Ok(open.Principal() != null && open.Tique(205).PediuPermissaoSemPonte.Count == 0, "already waiting when the island opened: shown, with no notice");
+        open.AplicarArquivo(Doc(210, "idle"), 210);
+        Ok(open.Tique(213.1).Terminaram.Count == 0 && open.Principal() == null, "Esc on the request: gone, with no \"finished\"");
+
+        var order = new Sessoes();
+        order.AplicarArquivo(Doc(100, "waiting", "input needed", id: "a"), 100);
+        order.AplicarArquivo(Doc(150, "busy", id: "b"), 150);
+        Ok(order.Principal()!.Id == "a", "the session that needs the person comes before a newer one that is working");
+
+        // the clock never spins: every deadline a tick resolves goes away
+        var c = new Sessoes();
+        c.AplicarArquivo(Doc(10, "busy", id: "a"), 10);
+        c.AplicarArquivo(Doc(12, "idle", id: "a"), 12);
+        c.AplicarArquivo(Doc(10, "waiting", "permission prompt", id: "b"), 10);
+        c.AplicarArquivo(Doc(10, "waiting", "dialog open", id: "c"), 10);
+        c.AplicarArquivo(Doc(11, "busy", id: "d"), 11);
+        c.Aplicar(Ev(11, "notificacao", "e", aviso: "permission_prompt"), false);
+        bool stuck = false;
+        int steps = 0;
+        for (double? t = c.ProximoPrazo(); t != null && steps < 50; t = c.ProximoPrazo(), steps++)
+        {
+            c.Tique(t.Value);
+            if (c.ProximoPrazo() is double next && next <= t.Value) { stuck = true; break; }
+        }
+        Ok(!stuck && steps < 50, $"files only: the clock settles in {steps} steps");
+    }
+
+    private static void SourcesAndModels()
+    {
+        string? before = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("CLAUDE_CONFIG_DIR", null);
+            var (sessions, queue) = ModuloClaude.Sources(new ConfigClaude());
+            Ok(sessions.EndsWith(@"\.claude\sessions", StringComparison.Ordinal) && Path.IsPathRooted(sessions) && queue == null, "nothing configured: the session files are watched all the same (until 4.6.0 the module stayed silent)");
+            (sessions, queue) = ModuloClaude.Sources(new ConfigClaude { ArquivoEventos = @" %TEMP%\q.jsonl ", PastaSessoes = @"D:\s" });
+            Ok(sessions == @"D:\s" && queue == Environment.ExpandEnvironmentVariables(@"%TEMP%\q.jsonl"), "a configured queue and folder are used");
+            Environment.SetEnvironmentVariable("CLAUDE_CONFIG_DIR", @"D:\claude-home");
+            Ok(ModuloClaude.Sources(new ConfigClaude()).Sessions == @"D:\claude-home\sessions", "CLAUDE_CONFIG_DIR moves the folder, like in Claude Code");
+        }
+        finally { Environment.SetEnvironmentVariable("CLAUDE_CONFIG_DIR", before); }
+
+        var today = new ConfigClaude().Modelos;
+        var old = System.Text.Json.JsonSerializer.Deserialize<ConfigClaude>("{\"modelos\":[\"Opus 5.5\",\"Fable 5.1\",\"Sonnet 5.5\",\"Haiku 5.5\"],\"esperaSegundos\":30}")!;
+        Ok(old.UpdateModels() && old.Modelos.SequenceEqual(today) && old.EsperaSegundos == 30 && !old.UpdateModels(), "the model list of an older version becomes today's, once, and nothing else changes");
+        Ok(today.SequenceEqual(new[] { "Opus 5.6", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5" }), "today's models");
+        var mine = new ConfigClaude { Modelos = new() { "Opus 5.5", "Haiku 5.5" } };
+        Ok(!mine.UpdateModels() && mine.Modelos.Count == 2, "a list the person edited stays");
+    }
+
+    private static bool Until(Func<bool> done, int ms = 15000)
+    {
+        long end = Environment.TickCount64 + ms;
+        while (!done()) { if (Environment.TickCount64 > end) return false; Thread.Sleep(20); }
+        return true;
+    }
+
+    private static void Steady()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ilha-teste-vigia-" + Guid.NewGuid().ToString("N")[..8]);
+        var folder = Path.Combine(root, "a", "b");
+        Directory.CreateDirectory(root);
+        var seen = new List<string>();
+        try
+        {
+            using (var w = new SteadyWatcher("teste", folder, "*.json", NotifyFilters.FileName | NotifyFilters.LastWrite, e => { lock (seen) seen.Add(e?.Name ?? "(all)"); }))
+            {
+                bool Saw(string name) => Until(() => { lock (seen) return seen.Contains(name); });
+                Ok(!w.Watching, "a folder that does not exist: waiting for it");
+                Directory.CreateDirectory(Path.Combine(root, "a"));
+                Thread.Sleep(100);
+                Directory.CreateDirectory(folder);
+                Ok(Saw("(all)") && w.Watching, "the folder appears, one level at a time: found, and told to look at everything");
+                File.WriteAllText(Path.Combine(folder, "one.json"), "{}");
+                Ok(Saw("one.json"), "a file in it is told");
+                Directory.Delete(Path.Combine(root, "a"), true);
+                Ok(Until(() => !w.Watching), "the folder is deleted: waiting again");
+                lock (seen) seen.Clear();
+                Directory.CreateDirectory(folder);
+                Ok(Saw("(all)") && w.Watching, "the folder is made again: found again");
+                File.WriteAllText(Path.Combine(folder, "two.json"), "{}");
+                Ok(Saw("two.json"), "and its files are told again");
+            }
+            lock (seen) seen.Clear();
+            using (var w = new SteadyWatcher("teste", folder, "*.json", NotifyFilters.FileName, e => { lock (seen) seen.Add(e?.Name ?? "(all)"); }))
+            {
+                Thread.Sleep(150);
+                lock (seen) Ok(w.Watching && seen.Count == 0, "a folder already there says nothing at the start");
+            }
+            File.WriteAllText(Path.Combine(folder, "three.json"), "{}");
+            Thread.Sleep(150);
+            lock (seen) Ok(seen.Count == 0, "closed: silent");
+
+            // Windows keeps at most a buffer of changes while nobody is listening: with this one held, 400 of them cannot fit
+            var hold = new ManualResetEventSlim();
+            using (var w = new SteadyWatcher("teste", folder, "*.json", NotifyFilters.FileName, e => { hold.Wait(10_000); lock (seen) seen.Add(e?.Name ?? "(all)"); }, buffer: 4096))
+            {
+                for (int i = 0; i < 400; i++) File.WriteAllText(Path.Combine(folder, $"burst-{i:000}-{new string('x', 60)}.json"), "");
+                hold.Set();
+                Ok(Until(() => { lock (seen) return seen.Contains("(all)"); }), "more changes at once than it can hold: told to look at everything");
+                File.WriteAllText(Path.Combine(folder, "four.json"), "{}");
+                Ok(Until(() => { lock (seen) return seen.Contains("four.json"); }) && w.Watching, "and the watch goes on");
+            }
+            char? free = Enumerable.Range('D', 23).Select(c => (char)c).Where(c => !DriveInfo.GetDrives().Any(d => char.ToUpperInvariant(d.Name[0]) == c)).Select(c => (char?)c).LastOrDefault();
+            if (free is { } letter)
+                using (var w = new SteadyWatcher("teste", letter + @":\nowhere\sessions", "*.json", NotifyFilters.FileName, _ => { }))
+                    Ok(!w.Watching, "a drive that is not there: waits, and nothing breaks");
+            var pauses = new List<int>();
+            for (int i = 0, p = 0; i < 12; i++) pauses.Add(p = SteadyWatcher.NextPause(p, 5));
+            Ok(pauses[0] == 100 && pauses[1] == 200 && pauses[^1] == 60_000 && SteadyWatcher.NextPause(60_000, 20_000) == 100,
+                $"a disk that does not tell of changes: tried again further and further apart, never in a loop ({string.Join(" ", pauses)} ms)");
+        }
+        finally
+        {
+            try { Directory.Delete(root, true); } catch (IOException) { }
+        }
+    }
+
+    private static void SessionFolder()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "ilha-teste-sessoes-" + Guid.NewGuid().ToString("N")[..8]);
+        var folder = Path.Combine(root, "sessions");
+        Directory.CreateDirectory(root);
+        using var me = System.Diagnostics.Process.GetCurrentProcess();
+        var read = new Dictionary<string, string>();
+        var gone = new List<string>();
+        var firsts = new List<bool>();
+        System.Diagnostics.Process? child = null;
+        string Json(string id, string status, int pid, long at) => $"{{\"pid\":{pid},\"sessionId\":\"{id}\",\"cwd\":\"C:/work/{id}\",\"status\":\"{status}\",\"statusUpdatedAt\":{at}}}";
+        try
+        {
+            using var w = new VigiaDasSessoes(folder, (files, missing, first) =>
+            {
+                lock (read)
+                {
+                    foreach (var f in files) read[f.SessaoId] = f.Status;
+                    foreach (var id in missing) { read.Remove(id); gone.Add(id); }
+                    firsts.Add(first);
+                }
+            }, recheckMs: 400);
+            string? Status(string id) { lock (read) return read.GetValueOrDefault(id); }
+            Ok(Until(() => { lock (read) return firsts.Count == 1 && firsts[0]; }), "no folder yet (Claude Code not installed): the first reading comes, empty");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "1.json"), Json("a", "busy", me.Id, 1000));
+            Ok(Until(() => Status("a") == "busy"), "the folder and a session appear with the island open");
+            lock (read) Ok(!firsts.Skip(1).Any(f => f), "only the first reading is the opening one");
+            File.WriteAllText(Path.Combine(folder, "1.json"), Json("a", "idle", me.Id, 2000));
+            Ok(Until(() => Status("a") == "idle"), "a change of status arrives");
+
+            // what a crash or a power cut leaves behind
+            var dead = Path.Combine(folder, "2.json");
+            File.WriteAllText(dead, Json("crashed", "busy", me.Id, 1000));
+            File.SetLastWriteTimeUtc(dead, me.StartTime.ToUniversalTime().AddHours(-1));
+            Ok(!VigiaDasSessoes.Vivo(me.Id, me.StartTime.ToUniversalTime().AddHours(-1)) && VigiaDasSessoes.Vivo(me.Id, DateTime.UtcNow), "a file older than the process with its pid is from another process");
+            File.WriteAllText(Path.Combine(folder, "1.json"), Json("a", "busy", me.Id, 3000));
+            Ok(Until(() => Status("a") == "busy" && Status("crashed") == null), "the session left behind by a crash does not show, even with its pid in use again");
+
+            // the same session opened again by another process: the old file going away does not take it out
+            File.WriteAllText(Path.Combine(folder, "3.json"), Json("a", "busy", me.Id, 4000));
+            Thread.Sleep(250);
+            File.Delete(Path.Combine(folder, "1.json"));
+            Thread.Sleep(250);
+            Ok(Status("a") == "busy", "a session with two files stays while one is left");
+            File.Delete(Path.Combine(folder, "3.json"));
+            Ok(Until(() => { lock (read) return gone.Contains("a"); }), "its last file goes away: the session is gone");
+
+            // killed: the file stays and no event comes
+            child = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/d /c pause") { CreateNoWindow = true, UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true })!;
+            File.WriteAllText(Path.Combine(folder, "4.json"), Json("killed", "busy", child.Id, 5000));
+            bool there = Until(() => Status("killed") == "busy");
+            child.Kill();
+            child.WaitForExit(5000);
+            Ok(there && Until(() => { lock (read) return gone.Contains("killed"); }), "a session whose process was killed is noticed with no event");
+        }
+        finally
+        {
+            try { child?.Kill(); } catch (InvalidOperationException) { }
+            child?.Dispose();
+            try { Directory.Delete(root, true); } catch (IOException) { }
+        }
+    }
+
     private static void ArquivoSessao()
     {
         var a = ArquivoDeSessao.Ler("{\"pid\":15384,\"sessionId\":\"e3\",\"cwd\":\"C:\\\\x\\\\ilha\",\"name\":\"Nome da sessão\",\"status\":\"waiting\",\"waitingFor\":\"permission prompt\",\"statusUpdatedAt\":1793545740461}");
         Ok(a != null && a.Pid == 15384 && a.SessaoId == "e3" && a.Status == "waiting" && a.Nome == "Nome da sessão" && Math.Abs(a.StatusEm - 1793545740.461) < 0.001, "lê pid, sessão, status, nome e a hora em segundos");
         Ok(ArquivoDeSessao.Ler("{\"pid\":1}") == null && ArquivoDeSessao.Ler("nada") == null, "sem sessionId ou quebrado: ignorado");
+        Ok(ArquivoDeSessao.Ler("{\"sessionId\":\"x\",\"name\":\"ab\\ud83d\",\"status\":\"busy\"}") is { SessaoId: "x", Nome: "", Status: "busy" }, "a session whose name was cut in the middle of an emoji still shows (until 4.6.0 it closed the island)");
         var m = new Sessoes();
         m.AplicarArquivo(a!, 1793545741);
         Ok(m.Pegar("e3")!.Projeto == "ilha", "projeto tirado do cwd quando a fila não disse");
@@ -403,6 +728,57 @@ internal static class AutotesteClaude
         var antes = new PainelLido("s", "Opus 5.5", "Alto", 2, false, null, false);
         var depois = antes with { Ultracode = true, Esforco = BotaoDoModelo.Juntar(BotaoDoModelo.BaseDe(antes.Esforco), true) };
         Ok(depois.Nivel == 2 && depois.Esforco == "Alto · Ultracode", "ligar o Ultracode guarda o nível base");
+    }
+
+    /// <summary>The names the app shows since December 2026 (read from it on 22/12/2026), without losing the older ones above.</summary>
+    private static void AppOfDecember2026()
+    {
+        // a badge comes glued after the effort, with no "·" before it
+        var (mo, es, nv, ul) = BotaoDoModelo.Ler("Modelo: Opus 5.6 Máx Uso de 5× ou mais");
+        Ok(mo == "Opus 5.6" && es == "Máx" && nv == 4 && !ul, $"new app: a usage badge glued after the effort ({mo} | {es} | {nv})");
+        (mo, es, nv, ul) = BotaoDoModelo.Ler("Modelo: Opus 5.6 Máx · Ultracode Uso de 5× ou mais");
+        Ok(mo == "Opus 5.6" && es == "Máx · Ultracode" && nv == 4 && ul, $"new app: a badge glued after Ultracode ({mo} | {es} | {nv})");
+        (mo, es, nv, ul) = BotaoDoModelo.Ler("Modelo: Opus 5.6 Alto");
+        Ok(mo == "Opus 5.6" && es == "Alto" && nv == 2 && !ul, "new app: no badge");
+        (mo, es, nv, ul) = BotaoDoModelo.Ler("Modelo: Opus 5.6 · Máx · Ultracode");
+        Ok(mo == "Opus 5.6" && es == "Máx · Ultracode" && nv == 4 && ul, "new app: the effort in a part of its own");
+        (mo, es, nv, _) = BotaoDoModelo.Ler("Modelo: Opus 5.6 1M Máx");
+        Ok(mo == "Opus 5.6 1M" && es == "Máx" && nv == 4, "new app: the 1M context stays with the model name");
+        (mo, es, nv, _) = BotaoDoModelo.Ler("Modelo: Haiku 5.5 Uso de 5× ou mais");
+        Ok(mo == "Haiku 5.5" && es == null && nv == null, $"new app: a model with no effort, only the badge ({mo})");
+        (mo, _, nv, ul) = BotaoDoModelo.Ler("Model: Sonnet 5.6 Extra high 2x or more usage");
+        Ok(mo == "Sonnet 5.6" && nv == 3 && !ul, "en: a badge after a two-word level");
+        Ok(new[] { "Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "Fable 5.2" }.All(m => BotaoDoModelo.Ler($"Modelo: {m} Máx") is var l && l.Modelo == m && l.Nivel == 4), "the four models of today at Máx");
+
+        // layouts that keep the effort in a button of its own
+        Ok(BotaoDoModelo.IsEffortButton("Esforço: Máx, Ultracode") && BotaoDoModelo.IsEffortButton("Effort: High") && !BotaoDoModelo.IsEffortButton("Esforço Alto"), "effort button of its own recognized; the menu item is not it");
+        var so = BotaoDoModelo.ReadEffort("Esforço: Máx, Ultracode");
+        Ok(so.Nivel == 4 && so.Ultracode && so.Esforco == "Máx · Ultracode" && BotaoDoModelo.ReadEffort("Effort: Extra high").Nivel == 3, "effort button of its own read");
+
+        // the effort list by name: a model with fewer levels never gets the wrong one
+        string[] cinco = { "Baixo", "Médio Recomendado", "Alto", "Extra", "Máx 3.5x ou mais de uso" };
+        Ok(Enumerable.Range(0, 5).All(k => BotaoDoModelo.LevelItem(cinco, k) == k), "effort list: every level by its name, badge and all");
+        Ok(BotaoDoModelo.LevelItem(new[] { "Low", "Medium", "High", "Max" }, 4) == 3 && BotaoDoModelo.LevelItem(new[] { "Low", "Medium", "High", "Max" }, 3) == -1, "effort list with 4 levels: Max is the fourth and Extra is not there");
+        Ok(BotaoDoModelo.LevelItem(new[] { "a", "b", "c", "d", "e" }, 2) == 2 && BotaoDoModelo.LevelItem(new[] { "a", "b", "c" }, 2) == -1, "unknown names: by position, only with the usual 5");
+
+        // items of the model menu
+        Ok(BotaoDoModelo.ModelName("Opus 5.6") == "Opus 5.6" && BotaoDoModelo.ModelName("Opus 5.6 O mais capaz para trabalho difícil") == "Opus 5.6"
+            && BotaoDoModelo.ModelName("Sonnet 5.6 1M Contexto longo") == "Sonnet 5.6 1M" && BotaoDoModelo.ModelName("Padrão") == "Padrão", "item of the model menu without its description");
+
+        // the permission mode is a line of text now, and the button beside it is where the click goes
+        Ok(ModosDePermissao.DoBotao("Modo de permissão: Ignorar permissões") == "Ignorar permissões" && ModosDePermissao.DoBotao("Permission mode: Bypass permissions") == "Ignorar permissões", "permission mode read from the line of text, in Portuguese and English");
+        Ok(ModosDePermissao.DoBotao("Planejamento") == "Plano" && ModosDePermissao.DoBotao("Plan") == "Plano" && ModosDePermissao.DoBotao("Aceitar edições Aprova só as edições") == "Aceitar edições"
+            && ModosDePermissao.DoBotao("Auto") == "Automático" && ModosDePermissao.DoBotao("Don\u2019t ask") == "Não perguntar", "new names and the English ones become the island's mode");
+        Ok(ModosDePermissao.OfQuickButton("Alternar para Automático") == "Automático" && ModosDePermissao.OfQuickButton("Switch to Auto") == "Automático" && ModosDePermissao.OfQuickButton("Automático") == null && ModosDePermissao.OfQuickButton("Alternar para outra conta") == null, "quick button: the mode it goes to");
+        Ok(!ModosDePermissao.EhBotao("Alternar para Automático") && !ModosDePermissao.EhBotao("Modo rápido ativado") && ModosDePermissao.EhBotao("Ignorar permissões") && ModosDePermissao.EhBotao("Automático") && ModosDePermissao.EhBotao("Modo: Plano"), "the quick button and the fast mode are not the current mode; the older buttons still are");
+        Ok(ModosDePermissao.IsPlusMenuItem("Modo de permissão Ignorar permissões") && ModosDePermissao.IsPlusMenuItem("Permission mode") && !ModosDePermissao.IsPlusMenuItem("Adicionar arquivos"), "item of the + menu that opens the modes");
+        var linhas = ModosDePermissao.ModeLines.ToList();
+        Ok(linhas.Contains("Modo de permissão: Ignorar permissões") && linhas.Contains("Permission mode: Plan") && linhas.All(l => ModosDePermissao.DoBotao(l) != null), "every line searched on screen is of a known mode");
+        Ok(ModosDePermissao.Nomes.All(n => ModosDePermissao.DoBotao(n) == n && ModosDePermissao.Rotulo(n) == n), "the 5 modes of the card keep their names");
+
+        // the window: the session's name goes in the title
+        Ok(PonteClaudeApp.IsAppTitle("Claude") && PonteClaudeApp.IsAppTitle("arrumar o build \u2014 Claude") && PonteClaudeApp.IsAppTitle("fix the build - Claude"), "app window with and without the session's name in the title");
+        Ok(!PonteClaudeApp.IsAppTitle("Claude · Relatório") && !PonteClaudeApp.IsAppTitle("") && !PonteClaudeApp.IsAppTitle("Claude Code") && !PonteClaudeApp.IsAppTitle("notas sobre o Claude"), "artifact window and other windows are left out");
     }
 
     private static void Protocolo()
@@ -558,6 +934,55 @@ internal static class AutotesteClaude
         Ok(r.Item1 == 0 && r.Item2 == "" && visto == null, "subagente: sai na hora (sem diálogo em paralelo, esperar travaria)");
         r = RodarHook(hook, nome, "isto não é json");
         Ok(r.Item1 == 0 && r.Item2 == "", "entrada quebrada: sai 0 sem saída");
+    }
+
+    // ------------------------------------------------------------------ look
+
+    /// <summary>
+    /// The pill and the card, drawn into a picture by their own code (the logo is a strip of frames and is left out). The
+    /// buttons that go through the bridge are only where it can reach: in a session of the desktop app.
+    /// </summary>
+    private static void Look()
+    {
+        using var g = new Grafico();
+        var p = new Palco(g);
+        using var entry = new Entrada();
+        // an island that never opened: all the card asks it is whether it is the open one
+        var island = (Ilha)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Ilha));
+        var services = new Servicos
+        {
+            Ilha = island, Entrada = entry, Sons = null!, Atalhos = null!, Indicadores = null!, Menu = null!,
+            ContextoAtual = null!, Config = null!, SalvarModulo = null!, Avisar = null!,
+        };
+        using var bridge = new PonteClaudeApp();
+        double now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var activities = new List<AtividadeClaude>();
+        AtividadeClaude With(params ArquivoDeSessao[] files)
+        {
+            var m = new Sessoes();
+            foreach (var f in files) m.AplicarArquivo(f, now);
+            var a = new AtividadeClaude(services, m, bridge, () => now, () => new ConfigClaude());
+            a.Atualizar();
+            activities.Add(a);
+            return a;
+        }
+        AtividadeClaude app = With(Doc(now - 60, "busy", id: "app")), terminal = With(Doc(now - 60, "busy", id: "terminal", entry: "cli")),
+            asks = With(Doc(now - 60, "waiting", "input needed", id: "terminal", entry: "cli"), Doc(now - 90, "busy", id: "app"));
+        var scenes = new List<Cena>
+        {
+            app.Criar(p, Forma.Compacta), app.Criar(p, Forma.Expandida), terminal.Criar(p, Forma.Compacta), terminal.Criar(p, Forma.Expandida),
+            asks.Criar(p, Forma.Compacta), asks.Criar(p, Forma.Expandida),
+        };
+        Cena inApp = scenes[1], outside = scenes[3], both = scenes[5];
+        Ok(inApp.Botoes.Count == 4, $"card of a session in the app: model, effort, permission mode and message ({inApp.Botoes.Count} buttons)");
+        Ok(outside.Botoes.Count == 0 && Math.Abs(inApp.Tamanho.Y - outside.Tamanho.Y - 68) < 0.01f, $"card of a session in a terminal: no button that does nothing, and no room left for them ({outside.Botoes.Count} buttons)");
+        Ok(both.Botoes.Count == 1 && both.Botoes[0].Area.Bottom <= both.Tamanho.Y + 2, "with another session at work: only the row that shows it");
+        string png = Path.Combine(Path.GetTempPath(), "ilha-claude.png");
+        File.Delete(png);
+        Offscreen.Scenes(png, p, scenes);
+        Ok(File.Exists(png), "pill and card drawn in " + png);
+        foreach (var s in scenes) s.Soltar();
+        foreach (var a in activities) a.Dispose();
     }
 
     // ------------------------------------------------------------------ sondas (só leitura)

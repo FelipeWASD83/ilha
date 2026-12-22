@@ -9,6 +9,9 @@ namespace Ilha.Claude;
 
 internal enum Fase { Nenhuma, Pensando, Trabalhando, Esperando, Terminou, Parada }
 
+/// <summary>What a session in "waiting" wants from the person: a permission, an answer, or something else (a dialog they opened).</summary>
+internal enum WaitKind { None, Permission, Question, Other }
+
 /// <summary>O que o Claude Code grava em ~/.claude/sessions/&lt;pid&gt;.json (não documentado: tudo é opcional).</summary>
 internal sealed record ArquivoDeSessao
 {
@@ -16,11 +19,35 @@ internal sealed record ArquivoDeSessao
     public string SessaoId { get; init; } = "";
     public string Cwd { get; init; } = "";
     public string Nome { get; init; } = "";
-    /// <summary>busy, idle ou waiting.</summary>
+    /// <summary>busy, idle ou waiting ("shell", a finished turn that left a command running in the background, reads as idle).</summary>
     public string Status { get; init; } = "";
     public string EsperandoPor { get; init; } = "";
+    /// <summary>Where the session runs: claude-desktop, cli... Empty in older versions.</summary>
+    public string Entrypoint { get; init; } = "";
+    /// <summary>interactive, bg, daemon or daemon-worker. Empty in older versions.</summary>
+    public string Kind { get; init; } = "";
     /// <summary>Hora da última troca de status, em segundos desde 1970.</summary>
     public double StatusEm { get; init; }
+
+    /// <summary>What "waiting" is about, from the texts Claude Code 2.1 writes in waitingFor.</summary>
+    public WaitKind Wait
+    {
+        get
+        {
+            bool Says(string s) => EsperandoPor.Contains(s, StringComparison.OrdinalIgnoreCase);
+            if (Status != "waiting") return WaitKind.None;
+            // "permission prompt", "sandbox request", "worker request" (a teammate's permission) and "goal proposal" are all a yes or no
+            if (Says("permiss") || Says("sandbox") || Says("worker") || Says("proposal")) return WaitKind.Permission;
+            return Says("input") || Says("question") ? WaitKind.Question : WaitKind.Other;
+        }
+    }
+
+    /// <summary>
+    /// Run by a program and not by a person: the Agent SDK, "claude -p", the MCP server, the background daemon. Its file
+    /// alone puts nothing on the island (a script asking Claude something every minute would be an alert every minute).
+    /// </summary>
+    public bool Headless => Entrypoint.StartsWith("sdk-", StringComparison.Ordinal) || Entrypoint is "mcp" or "claude-code-github-action"
+        || Kind.StartsWith("daemon", StringComparison.Ordinal);
 
     public static ArquivoDeSessao? Ler(string json)
     {
@@ -32,22 +59,24 @@ internal sealed record ArquivoDeSessao
             string id = Texto(r, "sessionId");
             if (id.Length == 0) return null;
             double em = Numero(r, "statusUpdatedAt") ?? Numero(r, "updatedAt") ?? 0;
+            string status = Texto(r, "status").ToLowerInvariant();
             return new ArquivoDeSessao
             {
                 Pid = (int)(Numero(r, "pid") ?? 0),
                 SessaoId = id,
                 Cwd = Texto(r, "cwd"),
                 Nome = Texto(r, "name"),
-                Status = Texto(r, "status").ToLowerInvariant(),
+                Status = status == "shell" ? "idle" : status,
                 EsperandoPor = Texto(r, "waitingFor"),
+                Entrypoint = Texto(r, "entrypoint"),
+                Kind = Texto(r, "kind"),
                 StatusEm = em / 1000.0,
             };
         }
-        catch (JsonException) { return null; }
+        catch (Exception e) when (e is JsonException or InvalidOperationException) { return null; }
     }
 
-    private static string Texto(JsonElement r, string nome) =>
-        r.TryGetProperty(nome, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+    private static string Texto(JsonElement r, string nome) => JsonText.Of(r, nome);
 
     private static double? Numero(JsonElement r, string nome) =>
         r.TryGetProperty(nome, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d) ? d : null;
@@ -91,6 +120,8 @@ internal sealed class Sessao
     public string Texto = "";
     public double FaseDesde;
     public double UltimoEvento;
+    /// <summary>The last event of the queue about this session (0 = the queue never told of it: only its file does).</summary>
+    public double LastFromQueue;
     /// <summary>Hora do pedido que está em andamento (0 = nenhum).</summary>
     public double Inicio;
     public double Duracao;
@@ -100,12 +131,20 @@ internal sealed class Sessao
     public double IdleDesde;
     public int Pid;
     public bool TemArquivo;
+    /// <summary>Runs in a terminal or in an editor, not in the desktop app: the bridge cannot reach it.</summary>
+    public bool OutsideApp;
+    /// <summary>What it waits for, while it waits.</summary>
+    public WaitKind Wait;
+    /// <summary>Since when it waits with no alert about it yet (0 = told, or nothing to tell).</summary>
+    public double UntoldWait;
     /// <summary>A fase de trabalho é um comando rodando (pode demorar minutos sem evento nenhum).</summary>
     public bool Rodando;
     public readonly List<PedidoPermissao> Pedidos = new();
 
     public bool Trabalhando => Fase is Fase.Pensando or Fase.Trabalhando;
     public bool EmAndamento => Trabalhando || Fase == Fase.Esperando || Pedidos.Count > 0;
+    /// <summary>Stopped until the person answers a permission or a question.</summary>
+    public bool NeedsPerson => Pedidos.Count > 0 || Fase == Fase.Esperando && Wait is WaitKind.Permission or WaitKind.Question;
 }
 
 /// <summary>O que uma mudança provocou (a atividade transforma isso em alerta, som e redesenho).</summary>
@@ -113,6 +152,7 @@ internal sealed class Efeitos
 {
     public readonly List<(Sessao Sessao, double Duracao)> Terminaram = new();
     public readonly List<PedidoPermissao> Encerrados = new();
+    /// <summary>Sessions waiting for a permission or an answer that did not come through the permission pipe (an alert with no buttons).</summary>
     public readonly List<Sessao> PediuPermissaoSemPonte = new();
     public bool Mudou;
 
@@ -129,6 +169,8 @@ internal sealed class Efeitos
 /// Máquina de estados das sessões do Claude Code, sem nada de sistema dentro (testável): recebe eventos da fila, o
 /// status dos arquivos de sessão, os pedidos de permissão e o relógio, e diz em que fase cada sessão está.
 /// Todas as horas em segundos desde 1970 (a mesma escala do "t" da fila).
+/// The session files are enough on their own (since 4.7.0): working, waiting and finished come from them. The queue,
+/// when there is one, adds the step, the exact end and the question at the end; it speaks first for the sessions it knows.
 /// </summary>
 internal sealed class Sessoes
 {
@@ -145,6 +187,13 @@ internal sealed class Sessoes
     public const double VOLTA_A_PENSAR = 6;
     /// <summary>Trabalhando sem evento nenhum e sem arquivo de sessão dizendo busy: esquecido (sessão morreu).</summary>
     public const double ESQUECIDO = 15 * 60;
+    /// <summary>
+    /// The shortest turn whose end is announced by the session file alone. In a session the queue knows, a turn the
+    /// queue said nothing about is usually a slash command, so it takes longer to count.
+    /// </summary>
+    public const double SHORTEST_TURN = 2, SHORTEST_UNTOLD_TURN = 10;
+    /// <summary>How long a "waiting" stays quiet before the alert: the permission hook, when installed, comes first with its buttons.</summary>
+    public const double WAIT_BEFORE_ALERT = 2.5;
 
     public IEnumerable<Sessao> Todas => _s.Values;
     public Sessao? Pegar(string id) => _s.TryGetValue(id, out var s) ? s : null;
@@ -160,6 +209,14 @@ internal sealed class Sessoes
         if (s.Fase != f) s.FaseDesde = t;
         s.Fase = f;
         s.Texto = texto;
+        if (f != Fase.Esperando) { s.Wait = WaitKind.None; s.UntoldWait = 0; }
+    }
+
+    /// <summary>The session file says "busy" and nothing else: only the queue tells thinking from using a tool.</summary>
+    private static void SetBusy(Sessao s, double t)
+    {
+        if (s.LastFromQueue > 0) Mudar(s, Fase.Pensando, Lang.T("Pensando", "Thinking"), t);
+        else Mudar(s, Fase.Trabalhando, Lang.T("Trabalhando", "Working"), t);
     }
 
     // ------------------------------------------------------------------ eventos da fila
@@ -170,6 +227,8 @@ internal sealed class Sessoes
         if (ev.Sessao.Length == 0) return ef;
         if (ev.Tipo == "fim")
         {
+            // an end from the history of a session that was opened again: its file is newer
+            if (silencioso && Pegar(ev.Sessao) is { } reopened && ev.T < reopened.StatusEm) return ef;
             if (_s.Remove(ev.Sessao, out var morta))
             {
                 ef.Encerrados.AddRange(morta.Pedidos);
@@ -181,6 +240,9 @@ internal sealed class Sessoes
         if (ev.Projeto.Length > 0) s.Projeto = ev.Projeto;
         s.Ligada = ev.Ligada;
         s.UltimoEvento = Math.Max(s.UltimoEvento, ev.T);
+        s.LastFromQueue = Math.Max(s.LastFromQueue, ev.T);
+        // the history of the queue may arrive after the session file: what is older than the file's last word is settled by it
+        if (silencioso && ev.T < s.StatusEm) { ef.Mudou = true; return ef; }
 
         // qualquer evento da sessão depois do pedido de permissão quer dizer que ele já foi respondido (pelo app),
         // menos a notificação, que é o próprio aviso de "precisa de permissão" chegando uns segundos depois
@@ -223,8 +285,16 @@ internal sealed class Sessoes
             case "notificacao":
                 if (ev.Aviso == "permission_prompt")
                 {
-                    Mudar(s, Fase.Esperando, Lang.T("Pedindo permissão", "Asking for permission"), ev.T);
-                    if (s.Pedidos.Count == 0 && !silencioso) ef.PediuPermissaoSemPonte.Add(s);
+                    // the session file tells it seconds before: keeps its text (it may be a question) and never alerts twice
+                    bool known = s.Status == "waiting" && s.Fase == Fase.Esperando;
+                    bool told = known && s.UntoldWait == 0;
+                    if (!known)
+                    {
+                        Mudar(s, Fase.Esperando, Lang.T("Pedindo permissão", "Asking for permission"), ev.T);
+                        s.Wait = WaitKind.Permission;
+                    }
+                    if (s.Pedidos.Count == 0 && !silencioso && !told) ef.PediuPermissaoSemPonte.Add(s);
+                    s.UntoldWait = 0;
                 }
                 else if (ev.Aviso == "idle_prompt")
                 {
@@ -256,14 +326,18 @@ internal sealed class Sessoes
 
     // ------------------------------------------------------------------ arquivos de sessão
 
-    /// <summary>O arquivo de uma sessão mudou (ou foi lido na abertura).</summary>
-    public Efeitos AplicarArquivo(ArquivoDeSessao a, double agora)
+    /// <summary>O arquivo de uma sessão mudou (ou foi lido na abertura, `silent`: a wait that was already there is not an alert).</summary>
+    public Efeitos AplicarArquivo(ArquivoDeSessao a, double agora, bool silent = false)
     {
         var ef = new Efeitos();
+        if (a.Headless && !_s.ContainsKey(a.SessaoId)) return ef;
         var s = Garantir(a.SessaoId);
+        // older than what is known: the file a process left behind when its session was opened again by another one
+        if (a.StatusEm > 0 && a.StatusEm < s.StatusEm) return ef;
         bool novoStatus = a.Status != s.Status || a.StatusEm > s.StatusEm;
         s.TemArquivo = true;
         s.Pid = a.Pid;
+        s.OutsideApp = a.Headless || a.Entrypoint is "cli" or "claude-vscode";
         if (a.Nome.Length > 0) s.Nome = a.Nome;
         if (s.Projeto.Length == 0 && a.Cwd.Length > 0) s.Projeto = Path.GetFileName(a.Cwd.TrimEnd('\\', '/'));
         if (!novoStatus) return ef;
@@ -275,23 +349,35 @@ internal sealed class Sessoes
         switch (a.Status)
         {
             case "busy":
+                // busy again before the end of the last turn was settled, and the queue silent: this is another turn
+                if (s.IdleDesde > 0 && s.Trabalhando && s.LastFromQueue < s.Inicio) s.Inicio = t;
                 s.IdleDesde = 0;
                 // trabalho começou sem o evento da fila (ou antes dele); status velho, anterior à fase, não vale
                 if (t > s.FaseDesde && s.Fase is Fase.Nenhuma or Fase.Terminou or Fase.Parada)
                 {
                     s.Inicio = t;
-                    Mudar(s, Fase.Pensando, Lang.T("Pensando", "Thinking"), t);
+                    s.Pergunta = false;
+                    SetBusy(s, t);
                 }
-                else if (s.Fase == Fase.Esperando && antes == "waiting")
-                    Mudar(s, Fase.Pensando, Lang.T("Pensando", "Thinking"), t);
+                else if (s.Fase == Fase.Esperando && antes == "waiting") SetBusy(s, t);
                 break;
             case "waiting":
+            {
                 s.IdleDesde = 0;
-                bool permissao = a.EsperandoPor.Contains("permission", StringComparison.OrdinalIgnoreCase)
-                    || a.EsperandoPor.Contains("permiss", StringComparison.OrdinalIgnoreCase) || s.Pedidos.Count > 0;
-                Mudar(s, Fase.Esperando, permissao ? Lang.T("Pedindo permissão", "Asking for permission") : Lang.T("Esperando você", "Waiting for you"), t);
+                // the queue may have told this same wait first (its alert is out already)
+                bool told = s.Fase == Fase.Esperando && antes != "waiting";
+                var wait = s.Pedidos.Count > 0 ? WaitKind.Permission : a.Wait;
+                Mudar(s, Fase.Esperando, wait switch
+                {
+                    WaitKind.Permission => Lang.T("Pedindo permissão", "Asking for permission"),
+                    WaitKind.Question => Lang.T("Fez uma pergunta", "Asked a question"),
+                    _ => Lang.T("Esperando você", "Waiting for you"),
+                }, t);
+                s.Wait = wait;
+                s.UntoldWait = !silent && !told && s.NeedsPerson && s.Pedidos.Count == 0 ? t : 0;
                 foreach (var p in s.Pedidos) if (t >= p.Chegou - 1) p.ViuEsperando = true;
                 break;
+            }
             case "idle":
                 if (t >= s.FaseDesde && (s.Trabalhando || s.Fase == Fase.Esperando)) s.IdleDesde = t;
                 break;
@@ -327,6 +413,9 @@ internal sealed class Sessoes
         s.Pedidos.Add(p);
         if (s.Status == "waiting") p.ViuEsperando = true;
         Mudar(s, Fase.Esperando, Lang.T("Pedindo permissão", "Asking for permission"), p.Chegou);
+        s.Wait = WaitKind.Permission;
+        // this alert has the buttons: the plain one is not needed for this wait
+        s.UntoldWait = 0;
         s.UltimoEvento = Math.Max(s.UltimoEvento, p.Chegou);
     }
 
@@ -335,8 +424,7 @@ internal sealed class Sessoes
     {
         var s = Pegar(p.Sessao);
         if (s == null || !s.Pedidos.Remove(p)) return false;
-        if (s.Pedidos.Count == 0 && s.Fase == Fase.Esperando && s.Status != "waiting")
-            Mudar(s, Fase.Pensando, Lang.T("Pensando", "Thinking"), Math.Max(s.FaseDesde, p.Chegou));
+        if (s.Pedidos.Count == 0 && s.Fase == Fase.Esperando && s.Status != "waiting") SetBusy(s, Math.Max(s.FaseDesde, p.Chegou));
         return true;
     }
 
@@ -350,15 +438,30 @@ internal sealed class Sessoes
         {
             if (PrazoDoIdle(s) is double pi && agora >= pi)
             {
-                s.Duracao = s.Inicio > 0 ? Math.Max(0, s.IdleDesde - s.Inicio) : 0;
+                double end = s.IdleDesde;
+                s.Duracao = s.Inicio > 0 ? Math.Max(0, end - s.Inicio) : 0;
+                bool finished = FinishedByFile(s);
                 s.Inicio = 0;
                 s.IdleDesde = 0;
-                Mudar(s, Fase.Parada, Lang.T("Parou", "Stopped"), agora);
+                // the hour is the one of the idle, not of this look: a "busy" that came in between still counts as newer
+                if (finished)
+                {
+                    s.Pergunta = false;
+                    Mudar(s, Fase.Terminou, Lang.T("Terminou", "Finished"), end);
+                    ef.Terminaram.Add((s, s.Duracao));
+                }
+                else Mudar(s, Fase.Parada, Lang.T("Parou", "Stopped"), end);
                 ef.Mudou = true;
             }
             else if (PrazoDePensar(s) is double pp && agora >= pp)
             {
                 Mudar(s, Fase.Pensando, Lang.T("Pensando", "Thinking"), agora);
+                ef.Mudou = true;
+            }
+            if (WaitAlertAt(s) is double wa && agora >= wa)
+            {
+                s.UntoldWait = 0;
+                ef.PediuPermissaoSemPonte.Add(s);
                 ef.Mudou = true;
             }
             if (PrazoDeEsquecer(s) is double pe && agora >= pe)
@@ -378,16 +481,27 @@ internal sealed class Sessoes
         return ef;
     }
 
+    /// <summary>
+    /// A turn that went idle with the queue silent about it: it finished, and only the file says so. With an event of
+    /// the queue in this turn, the missing "terminou" means Esc or an error, as always. From the file alone an Esc cannot
+    /// be told from a normal end.
+    /// </summary>
+    private static bool FinishedByFile(Sessao s) =>
+        s.Trabalhando && s.Inicio > 0 && s.LastFromQueue < s.Inicio && s.Duracao >= (s.LastFromQueue > 0 ? SHORTEST_UNTOLD_TURN : SHORTEST_TURN);
+
     // as condições de cada prazo ficam num lugar só: o Tique e o ProximoPrazo nunca discordam (um prazo vencido que o
     // Tique não resolve faria o relógio disparar sem parar)
     private static double? PrazoDoIdle(Sessao s) =>
         s.IdleDesde > 0 && s.Status == "idle" && (s.Trabalhando || s.Fase == Fase.Esperando) && s.Pedidos.Count == 0 ? s.IdleDesde + ESPERA_DO_IDLE : null;
 
     private static double? PrazoDePensar(Sessao s) =>
-        s.Fase == Fase.Trabalhando && !s.Rodando && s.Status != "idle" ? Math.Max(s.FaseDesde, s.UltimoEvento) + VOLTA_A_PENSAR : null;
+        s.Fase == Fase.Trabalhando && !s.Rodando && s.Status != "idle" && s.LastFromQueue > 0 ? Math.Max(s.FaseDesde, s.UltimoEvento) + VOLTA_A_PENSAR : null;
 
     private static double? PrazoDeEsquecer(Sessao s) =>
         s.Trabalhando && s.Status != "busy" ? Math.Max(s.UltimoEvento, s.FaseDesde) + ESQUECIDO : null;
+
+    private static double? WaitAlertAt(Sessao s) =>
+        s.UntoldWait > 0 && s.Fase == Fase.Esperando ? s.UntoldWait + WAIT_BEFORE_ALERT : null;
 
     private static double? PrazoDaJanela(Sessao s) =>
         s.Fase is Fase.Terminou or Fase.Parada ? s.FaseDesde + GUARDA_DO_FIM : null;
@@ -401,6 +515,7 @@ internal sealed class Sessoes
         {
             Talvez(PrazoDoIdle(s));
             Talvez(PrazoDePensar(s));
+            Talvez(WaitAlertAt(s));
             Talvez(PrazoDeEsquecer(s));
             Talvez(PrazoDaJanela(s));
         }
@@ -416,6 +531,7 @@ internal sealed class Sessoes
     public List<Sessao> Ordenadas() => _s.Values
         .Where(Visivel)
         .OrderByDescending(s => s.Pedidos.Count > 0)
+        .ThenByDescending(s => s.NeedsPerson)
         .ThenByDescending(s => Math.Max(s.UltimoEvento, s.FaseDesde))
         .ToList();
 }

@@ -45,7 +45,7 @@ it changes.
   touching the top edge of the screen with the mouse, near the middle, brings it back.
 - **Something new shows up expanded** for a few seconds and then turns into the compact pill.
 - **Two things at once:** the most important one on the pill, the other in a bubble next to it.
-- **Alerts** (headphones connected, the timer finished, Claude finished) open the island for a few seconds.
+- **Alerts** (headphones connected, the timer finished, Claude or Codex finished) open the island for a few seconds.
 - **Competitive mode:** with a game from the list in focus (CS2, Rocket League, Valorant...), nothing shows up except
   the timer and its alert. Detection is only by the name of the program in focus, without touching the game (safe for
   anti-cheat).
@@ -64,7 +64,8 @@ Each one is turned on and off in the settings window (or in `config.json` → `m
 | Brightness | the main monitor's brightness as a slider in the menu, over DDC/CI (no tile if the monitor does not answer) | |
 | Timer | timer, stopwatch and pomodoro; type `25m`, `1h30`, `90s` | `Ctrl + Alt + R` |
 | PC usage | shows up when the processor, graphics card or memory is maxed out; card with everything | `Ctrl + Alt + U` |
-| Claude Code | shows up only while working or asking for attention; notice when done, approve or deny permission; in the card, the session's model, effort and permission mode (Auto, Manual, Accept edits, Plan, Bypass permissions), switched in the Claude app | |
+| Claude Code | shows up only while working or asking for attention, in the app, the terminal or an editor, with nothing to set up; notice when done, when it asks a question or needs a permission (approve or deny it from the island with the hook below); in the card of a session of the Claude app, its model, effort and permission mode (Auto, Manual, Accept edits, Plan, Bypass permissions), switched in the app, and a field to send it a message | |
+| Codex | the same for OpenAI's Codex, the app and the terminal: the project and the step on the pill, the other conversations at work in the card, and a notice when it finishes, stops with an error, asks a question or needs a permission (answered in Codex). It only reads the files Codex writes in `~/.codex`: nothing to set up | Codex from August 2026 or later |
 | Color picker | magnifier, exact pixel color in hex, RGB and HSL, history | `Ctrl + Alt + P` |
 | Shelf | files and folders kept on the island to drag out later (only the path, nothing is copied) | |
 | Quick note | one line with date and time in the Obsidian inbox (`arquivo` in the config) | `Ctrl + Alt + N` |
@@ -107,6 +108,11 @@ Credential Manager (`Ilha/openai`, `Ilha/anthropic`, `Ilha/ar-do-quarto`) and ne
 had goes to `modulos.limite.statuslineAnterior` in the island's `config.json` (the script calls it and passes on
 whatever it shows). It only writes the limits to `%USERPROFILE%\.ilha\uso-claude.json`. Without the status line
 running, the module shows that it has no data.
+
+**Claude Code and Codex:** both work with nothing set up, from the files each one writes on the PC
+(`~/.claude/sessions` and `~/.codex`). What you or they wrote in a conversation is never shown nor kept. For Claude Code
+there is also `modulos.claude.arquivoEventos`: a JSON Lines file your own hooks write, which adds the step ("Editing
+x.cs") to working, waiting and finished.
 
 **Approving Claude Code permissions from the island:** it needs the hook in `~/.claude/settings.json`, under `hooks`:
 

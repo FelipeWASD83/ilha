@@ -1,5 +1,37 @@
 # Changelog
 
+## 4.7.0 (22/12/2026)
+
+**New**
+- Codex (OpenAI), the app and the terminal, shows on the island the way Claude Code does, with a symbol of its own. The
+  pill has the project and the step (thinking, running a command, editing files, searching the web...); the card adds
+  since when, and the other conversations at work (a click on one shows it). A notice when it finishes, stops with an
+  error, asks a question or needs a permission; the answer is given in Codex. It only reads the files Codex itself writes
+  in `~/.codex`: nothing to set up, no key, and nothing of Codex's is changed. It has its own switch in Settings, on by
+  default, and costs nothing while there is no Codex on the PC. Needs a Codex from August 2026 or later.
+- Claude Code with nothing set up: the session files Claude Code itself writes are now enough to show who is working, who
+  finished and who is waiting for you. The event queue of the hooks is optional and adds the step.
+- A question from Claude Code gives a notice too, not only a permission.
+
+**Changed**
+- The list of Claude models is today's (Opus 5.6, Fable 5.2, Sonnet 5.6 and Haiku 5.5). A list you edited stays yours.
+- A Claude Code session in a terminal or in an editor no longer shows the model, effort, permission and message buttons:
+  they only reach the Claude app. Sessions run by a program (`claude -p`, the Agent SDK) no longer show by themselves.
+- Settings says which modules a save turns off: under the module's name, when you close the window without saving, after
+  saving and in the log.
+- Codex joins the priority order you had, right after Claude Code, once.
+
+**Fixed**
+- Settings: every save wrote the switch of every module as it was when the window opened, so a save could turn a module
+  on or off without being asked. Now only the switches you moved are written.
+- The Claude app of December 2026 was taken for closed, and its model and permission mode were not read: the window title
+  now carries the name of the session, the model button ends with a badge about usage, and the permission mode is another
+  kind of element. All of it is read again.
+- A second save right after the first one could bring the old values back.
+- A Claude Code session whose name was cut in the middle of an emoji could close the island.
+- The watches on the event queue and on the session folder come back by themselves when the folder is created later,
+  deleted or replaced.
+
 ## 4.6.0 (10/12/2026)
 
 **New**

@@ -82,6 +82,21 @@ internal sealed class ModuloConfiguracoes : Modulo
         ok("jogos: escrito sem .exe não duplica", typed.JogosCompetitivos.Count == 1, string.Join(",", typed.JogosCompetitivos));
         ok("jogos: nome e horas do Bodycam", Games.Match.NameOf("bodycam-win64-shipping") == "Bodycam" && Games.Playtime.SteamApp("bodycam-win64-shipping") == 2406770, "");
 
+        // 4.7.0: Codex goes into the order the same way, next to Claude Code wherever that is
+        static Config Order(string list) => System.Text.Json.JsonSerializer.Deserialize<Config>("{\"prioridades\":[" + list + "]}", Config.Json)!;
+        var saved = Order("\"midia\",\"claude\",\"timer\"");
+        ok("order: a saved one gets Codex right after Claude Code, once", saved.AddNewPriorities() && saved.Prioridades.SequenceEqual(new[] { "midia", "claude", "codex", "timer" })
+            && !saved.AddNewPriorities(), string.Join(",", saved.Prioridades));
+        saved.Prioridades.Remove("codex");
+        ok("order: taken out by hand, it stays out", !saved.AddNewPriorities() && !saved.Prioridades.Contains("codex"), "");
+        var without = Order("\"timer\"");
+        ok("order: with no Claude Code in it, Codex goes last", without.AddNewPriorities() && without.Prioridades.SequenceEqual(new[] { "timer", "codex" }), string.Join(",", without.Prioridades));
+        var untouched = new Config();
+        untouched.AddNewPriorities();
+        ok("order: a new config has Codex once", untouched.Prioridades.Count(p => p == "codex") == 1, string.Join(",", untouched.Prioridades));
+        var kept = System.Text.Json.JsonSerializer.Deserialize<Config>(System.Text.Json.JsonSerializer.Serialize(saved, Config.Json), Config.Json)!;
+        ok("order: what was offered survives saving and reading", !kept.AddNewPriorities(), "");
+
         string dir = Path.Combine(Path.GetTempPath(), "ilha-imagens-teste-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try
@@ -138,6 +153,82 @@ internal sealed class ModuloConfiguracoes : Modulo
                 $"{r.Message} fones {fones}, logos {logos}, {sw.Elapsed.TotalSeconds:0.0} s, build público {ImageDownload.PublicBuild}");
         }
         else ok("imagens: download de verdade pulado (ILHA_TESTE_IMAGENS)", true, "");
+    }
+
+    /// <summary>
+    /// 4.7.0: a module never goes off by itself through this window. Until 4.6.0 every save wrote all the boxes as they
+    /// were when the window opened, and a module going off left no trace on screen nor in the log.
+    /// </summary>
+    private static void TestSwitches(Action<string, bool, string> ok)
+    {
+        static Config With(bool a, bool b)
+        {
+            var c = new Config();
+            c.Modulos["a"] = new JsonObject { ["ligado"] = a, ["vezes"] = 3 };
+            c.Modulos["b"] = new JsonObject { ["ligado"] = b };
+            return c;
+        }
+        static string Of(Config? c) => string.Join(" ", new[] { "a", "b", "new" }.Select(id => id + "=" + (c?.Modulos[id]?["ligado"]?.ToJsonString() ?? "?")));
+        var modules = new List<(string id, string nome, Type? tipoConfig, bool ligado)>
+        {
+            ("a", "Alfa", typeof(ConfigDeTeste), true), ("b", "Beta", null, false), ("new", "Novo", null, true),
+        };
+
+        var live = With(true, false);
+        Config? saved = null;
+        // like the core: the file is written now and the config object only changes when it is read again
+        using (var j = JanelaDeConfiguracoes.ParaTeste(() => live, modules, null, c => saved = c))
+        {
+            CheckBox Box(string id) => j.ModulosNaTela.First(m => m.Id == id).Ligado;
+
+            live = With(false, true);
+            j.CampoTamanho.Value = 1.1m;
+            j.Salvar();
+            ok("modules: saving something else turns nothing on or off when the config changed with the window open", Of(saved) == "a=false b=true new=true", Of(saved));
+            ok("modules: after a save the boxes show what the config has", !Box("a").Checked && Box("b").Checked && !j.Dirty && j.StatusText == "Salvo. A ilha já está usando.", j.StatusText);
+
+            live = With(true, true);
+            j.SyncSwitches(live);
+            ok("modules: an untouched box follows the config and does not count as a change", Box("a").Checked && Box("b").Checked && !j.Dirty && j.SwitchedOff().Count == 0, "");
+
+            Box("a").Checked = false;
+            bool dirty = j.Dirty;
+            string line = j.LineOf("a"), question = j.CloseQuestion();
+            ok("modules: unticking warns on the card and in the closing question, by name", dirty && line.StartsWith("a: vai desligar", StringComparison.Ordinal)
+                && question.EndsWith("Isto desliga: Alfa.", StringComparison.Ordinal), line + " | " + question);
+            j.Salvar();
+            ok("modules: turning off by the box is saved and the notice says which one", Of(saved) == "a=false b=true new=true"
+                && j.StatusText.EndsWith("Desligado agora: Alfa.", StringComparison.Ordinal) && j.LineOf("a") == "a", Of(saved) + " | " + j.StatusText);
+            j.Salvar();
+            ok("modules: a second save before the core reads the file again does not bring the old values back", Of(saved) == "a=false b=true new=true" && !Box("a").Checked, Of(saved));
+
+            live = saved!;
+            Box("a").Checked = true;
+            string back = j.CloseQuestion();
+            j.Salvar();
+            ok("modules: turning back on by the box is saved", Of(saved) == "a=true b=true new=true" && !back.Contains("Isto desliga", StringComparison.Ordinal)
+                && j.StatusText == "Salvo. A ilha já está usando.", Of(saved) + " | " + j.StatusText);
+
+            // turned off somewhere else while the box here is being turned off and on again: what the box shows is what is written
+            live = saved!;
+            Box("a").Checked = false;
+            live = With(false, true);
+            j.SyncSwitches(live);
+            Box("a").Checked = true;
+            j.Salvar();
+            ok("modules: a touched box is saved as it shows, even with the config changing meanwhile", Of(saved)!.StartsWith("a=true", StringComparison.Ordinal), Of(saved));
+
+            live = saved!;
+            Box("a").Checked = Box("b").Checked = Box("new").Checked = false;
+            Lang.Set("en");
+            string english = j.CloseQuestion();
+            Lang.Set("pt");
+            ok("modules: in English the question also says which ones go off", english.EndsWith("This turns off: Alfa, Beta, Novo.", StringComparison.Ordinal), english);
+        }
+
+        var between = JanelaDeConfiguracoes.SwitchesBetween(With(true, false), With(false, false));
+        ok("modules: the log gets only the ones that changed", between.Count == 1 && between[0] == ("a", false)
+            && JanelaDeConfiguracoes.SwitchesBetween(new Config(), With(true, true)).Count == 0, string.Join(",", between));
     }
 
     public override string Autoteste()
@@ -354,6 +445,7 @@ internal sealed class ModuloConfiguracoes : Modulo
                     lst.Campos.Count == 0 && !lst.Ligado.Enabled && JsonNode.DeepEquals(cfgSalva.Modulos["lista"], new JsonArray("manual")),
                     cfgSalva.Modulos["lista"]?.ToJsonString() ?? "null");
             }
+            TestSwitches(Conferir);
 
             // in English: window title, module names (ModuloAttribute.English) and shortcut names follow the language
             Lang.Set("en");

@@ -13,7 +13,9 @@ namespace Ilha.Claude;
 /// Claude Code na ilha: o que cada sessão está fazendo em tempo real (pela fila de eventos dos hooks e pelos arquivos
 /// de sessão), alerta ao terminar, aprovar ou negar pedido de permissão direto da ilha (pelo hook PermissionRequest,
 /// ferramentas/hook_permissao.py) e trocar modelo, esforço e mandar mensagem pela ponte de acessibilidade com o app.
-/// Sem "arquivoEventos" na config o módulo fica calado (o pipe de permissão continua, se "aprovarPermissoes").
+/// The session files Claude Code itself writes are enough: with nothing configured the island already knows which
+/// session works, waits or finished. "arquivoEventos" is optional and adds the step ("Editando x.cs"). Until 4.6.0 an
+/// empty "arquivoEventos" kept the whole module silent.
 /// </summary>
 [Modulo("claude", "Claude Code", English = "Claude Code")]
 internal sealed class ModuloClaude : Modulo
@@ -30,6 +32,8 @@ internal sealed class ModuloClaude : Modulo
     // o alerta de permissão que está na tela agora (para fechar quando o pedido for respondido por outro caminho)
     private PedidoPermissao? _alertaNaTela;
     private readonly Dictionary<PedidoPermissao, Alerta> _alertas = new();
+    // the notices with no buttons (session id -> notice), closed when that wait is over
+    private readonly Dictionary<string, Alerta> _waitAlerts = new();
     private bool _comecou;
 
     public override Type? TipoConfig => typeof(ConfigClaude);
@@ -44,22 +48,37 @@ internal sealed class ModuloClaude : Modulo
         S.Ilha.Adicionar(_atv);
         _relogio.Tick += (_, _) => { _relogio.Stop(); Processar(_m.Tique(Agora())); };
         Ligar();
+        bool oldModels = _cfg.UpdateModels();
         // a seção nasce só com "ligado": grava os campos com os padrões para quem usa achar onde pôr o caminho
-        if (!cfg.ContainsKey("arquivoEventos")) Salvar(_cfg);
+        if (oldModels || !cfg.ContainsKey("arquivoEventos")) Salvar(_cfg);
+    }
+
+    /// <summary>What is watched for a config: the session files always, the queue of the hooks only when there is one.</summary>
+    internal static (string Sessions, string? Queue) Sources(ConfigClaude cfg)
+    {
+        string sessions = Environment.ExpandEnvironmentVariables(cfg.PastaSessoes ?? "").Trim();
+        if (sessions.Length == 0)
+        {
+            // CLAUDE_CONFIG_DIR moves the whole ~/.claude, like in Claude Code
+            string home = (Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") ?? "").Trim();
+            if (home.Length == 0) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+            sessions = Path.Combine(home, "sessions");
+        }
+        string queue = Environment.ExpandEnvironmentVariables(cfg.ArquivoEventos ?? "").Trim();
+        return (sessions, queue.Length > 0 ? queue : null);
     }
 
     private void Ligar()
     {
-        string arq = Environment.ExpandEnvironmentVariables(_cfg.ArquivoEventos ?? "").Trim();
-        if (arq.Length > 0)
+        var (sessions, queue) = Sources(_cfg);
+        if (queue != null)
         {
-            try { _fila = new VigiaDaFila(arq, (evs, primeira) => S.NaInterface(() => Chegaram(evs, primeira))); }
+            try { _fila = new VigiaDaFila(queue, (evs, primeira) => S.NaInterface(() => Chegaram(evs, primeira))); }
             catch (Exception e) { Log.Escrever("claude: fila de eventos não abriu: " + e.Message); }
-            string pasta = Environment.ExpandEnvironmentVariables(_cfg.PastaSessoes ?? "").Trim();
-            if (pasta.Length == 0) pasta = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "sessions");
-            try { _vigiaSessoes = new VigiaDasSessoes(pasta, (lidos, sumiram) => S.NaInterface(() => Arquivos(lidos, sumiram))); }
-            catch (Exception e) { Log.Escrever("claude: pasta de sessões não abriu: " + e.Message); }
+            if (!File.Exists(queue)) Log.Escrever("claude: a fila de eventos ainda não existe; valem os arquivos de sessão");
         }
+        try { _vigiaSessoes = new VigiaDasSessoes(sessions, (lidos, sumiram, first) => S.NaInterface(() => Arquivos(lidos, sumiram, first))); }
+        catch (Exception e) { Log.Escrever("claude: pasta de sessões não abriu: " + e.Message); }
         if (_cfg.AprovarPermissoes)
             _servidor = new ServidorPermissao(ProtocoloPermissao.PIPE, () => _cfg.EsperaSegundos, ChegouPedido);
     }
@@ -73,6 +92,8 @@ internal sealed class ModuloClaude : Modulo
         _servidor?.Dispose();
         _servidor = null;
         foreach (var p in _pedidos.ToList()) Encerrar(p, null, atualizar: false);
+        foreach (var a in _waitAlerts.Values) S.Ilha.FecharAlerta(a);
+        _waitAlerts.Clear();
     }
 
     public override void ConfigMudou(JsonObject cfg)
@@ -105,11 +126,11 @@ internal sealed class ModuloClaude : Modulo
         Processar(ef);
     }
 
-    private void Arquivos(List<ArquivoDeSessao> lidos, List<string> sumiram)
+    private void Arquivos(List<ArquivoDeSessao> lidos, List<string> sumiram, bool first)
     {
         var ef = new Efeitos();
         double agora = Agora();
-        foreach (var a in lidos) ef.Juntar(_m.AplicarArquivo(a, agora));
+        foreach (var a in lidos) ef.Juntar(_m.AplicarArquivo(a, agora, silent: first));
         foreach (var id in sumiram) ef.Juntar(_m.ArquivoSumiu(id));
         ef.Juntar(_m.Tique(agora));
         Processar(ef);
@@ -179,6 +200,13 @@ internal sealed class ModuloClaude : Modulo
     private void Processar(Efeitos ef)
     {
         foreach (var p in ef.Encerrados) Encerrar(p, null, atualizar: false);
+        // answered, or the request came with its buttons after all
+        foreach (var (id, a) in _waitAlerts.ToList())
+        {
+            if (_m.Pegar(id) is { NeedsPerson: true, Pedidos.Count: 0 }) continue;
+            _waitAlerts.Remove(id);
+            S.Ilha.FecharAlerta(a);
+        }
         foreach (var (s, dur) in ef.Terminaram) AlertarFim(s, dur);
         foreach (var s in ef.PediuPermissaoSemPonte) AlertarPermissaoSemPonte(s);
         _atv?.Atualizar();
@@ -224,8 +252,12 @@ internal sealed class ModuloClaude : Modulo
     private void AlertarPermissaoSemPonte(Sessao s)
     {
         if (_atv == null) return;
-        string sub = s.Projeto.Length > 0 ? s.Projeto + Lang.T(" · responda no app do Claude", " · answer in the Claude app") : Lang.T("Responda no app do Claude", "Answer in the Claude app");
-        S.Ilha.Alertar(new Alerta
+        string title = s.Wait == WaitKind.Question ? Lang.T("Claude Code fez uma pergunta", "Claude Code asked a question")
+            : Lang.T("Claude Code pede permissão", "Claude Code asks for permission");
+        string where = s.OutsideApp ? Lang.T("responda no terminal ou no editor", "answer in the terminal or the editor") : Lang.T("responda no app do Claude", "answer in the Claude app");
+        string sub = s.Projeto.Length > 0 ? s.Projeto + " · " + where : char.ToUpper(where[0], Lang.Culture) + where[1..];
+        if (_waitAlerts.Remove(s.Id, out var old)) S.Ilha.FecharAlerta(old);
+        S.Ilha.Alertar(_waitAlerts[s.Id] = new Alerta
         {
             Tipo = "claude",
             Som = "alerta",
@@ -236,7 +268,7 @@ internal sealed class ModuloClaude : Modulo
                 p.Logo(c, new Vector2(8, 10), 32).Tocar("claude-pulso");
                 p.Desenho(c, Vector2.Zero, c.Tamanho, (dc, t) =>
                 {
-                    p.Texto.Desenhar(dc, Lang.T("Claude Code pede permissão", "Claude Code asks for permission"), new Vector2(56, 4), 17, Cor.Branco, largura: t.X - 56);
+                    p.Texto.Desenhar(dc, title, new Vector2(56, 4), 17, Cor.Branco, largura: t.X - 56);
                     p.Texto.Desenhar(dc, sub, new Vector2(56, 28), 13, Cor.Secundario, FontWeight.Normal, largura: t.X - 56);
                 });
                 return c;
@@ -293,11 +325,14 @@ internal sealed class ModuloClaude : Modulo
 
 public sealed class ConfigClaude
 {
-    /// <summary>A fila JSONL que os hooks escrevem (vazio = módulo calado).</summary>
+    /// <summary>A fila JSONL que os hooks escrevem (empty = only the session files, with no step).</summary>
     [Label("Arquivo de eventos", "Events file")]
+    [Help("Opcional: a fila que os seus hooks do Claude Code escrevem. Com ela a ilha diz o passo (editando, lendo, rodando); sem ela, só se está trabalhando, esperando ou se terminou.",
+        "Optional: the queue your Claude Code hooks write. With it the island tells the step (editing, reading, running); without it, only working, waiting or finished.")]
     [JsonPropertyName("arquivoEventos")] public string ArquivoEventos { get; set; } = "";
     /// <summary>Pasta dos arquivos de sessão do Claude Code (vazio = ~/.claude/sessions).</summary>
     [Label("Pasta das sessões", "Sessions folder")]
+    [Help("Vazio: a pasta .claude\\sessions do seu usuário, que o próprio Claude Code escreve.", "Empty: the .claude\\sessions folder of your user, which Claude Code itself writes.")]
     [JsonPropertyName("pastaSessoes")] public string PastaSessoes { get; set; } = "";
     /// <summary>Serve o pipe do hook PermissionRequest (ferramentas/hook_permissao.py).</summary>
     [Label("Aprovar permissões", "Approve permissions")]
@@ -312,5 +347,20 @@ public sealed class ConfigClaude
     [JsonPropertyName("alertarAoTerminar")] public bool AlertarAoTerminar { get; set; } = true;
     /// <summary>Os modelos da lista (o menu do app acrescenta os que tiver a mais).</summary>
     [Label("Modelos", "Models")]
-    [JsonPropertyName("modelos")] public List<string> Modelos { get; set; } = new() { "Opus 5.5", "Fable 5.1", "Sonnet 5.5", "Haiku 5.5" };
+    [JsonPropertyName("modelos")] public List<string> Modelos { get; set; } = new(ModelLists[^1]);
+
+    // the list each version shipped with, the newest one last
+    private static readonly string[][] ModelLists =
+    {
+        new[] { "Opus 5.5", "Fable 5.1", "Sonnet 5.5", "Haiku 5.5" },
+        new[] { "Opus 5.6", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5" },
+    };
+
+    /// <summary>A list still as an older version shipped it becomes today's; one the person edited stays. True = it changed.</summary>
+    internal bool UpdateModels()
+    {
+        if (Modelos == null || !ModelLists[..^1].Any(l => l.SequenceEqual(Modelos))) return false;
+        Modelos = new(ModelLists[^1]);
+        return true;
+    }
 }
