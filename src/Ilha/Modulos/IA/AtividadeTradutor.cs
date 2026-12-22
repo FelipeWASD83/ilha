@@ -25,7 +25,7 @@ internal sealed class AtividadeTradutor : Atividade
     public override bool AnunciaChegada => false;
 
     private const float L = 380, A = 250;
-    private const float TRAD_Y = 104, TRAD_A = 92;
+    private const float TRAD_Y = 104, TRAD_A = 92, NOTICE_Y = 198;
 
     private enum Fase { Lendo, Vazio, Traduzindo, Pronto, Erro }
 
@@ -40,7 +40,7 @@ internal sealed class AtividadeTradutor : Atividade
     private readonly StringBuilder _traducao = new();
     private Tradutor.Resultado? _resultado;
     private string _erro = "";
-    private bool _viaIA, _copiado;
+    private bool _viaIA, _copiado, _keyProblem;
     private float _rolagem, _alturaTrad;
     private CancellationTokenSource? _cts;
     private int _geracao;
@@ -120,7 +120,7 @@ internal sealed class AtividadeTradutor : Atividade
         _ = Traduzir(texto);
     }
 
-    private async Task Traduzir(string texto)
+    internal async Task Traduzir(string texto)
     {
         int g = ++_geracao;
         _cts?.Cancel();
@@ -131,7 +131,7 @@ internal sealed class AtividadeTradutor : Atividade
         _traducao.Clear();
         _resultado = null;
         _erro = "";
-        _copiado = false;
+        _copiado = _keyProblem = false;
         _rolagem = 0;
         _viaIA = Tradutor.Decidir(Tradutor.Cortar(_original, _tradutor.LimiteIA).Texto, _tradutor.LimiteGoogle, _tradutor.TemChaveIA) == "ia";
         _fase = Fase.Traduzindo;
@@ -147,13 +147,14 @@ internal sealed class AtividadeTradutor : Atividade
             }), ct);
             if (g != _geracao) return;
             _resultado = r;
+            _keyProblem = r.NeedsKey;
             _viaIA = r.Motor == "ia";
             _traducao.Clear();
             _traducao.Append(r.Texto);
             _fase = Fase.Pronto;
         }
         catch (OperationCanceledException) { if (g == _geracao) { _fase = Fase.Erro; _erro = Lang.T("Interrompida.", "Stopped."); } }
-        catch (ErroIA e) { if (g == _geracao) { _fase = Fase.Erro; _erro = e.Message; } }
+        catch (ErroIA e) { if (g == _geracao) { _fase = Fase.Erro; _erro = e.Message; _keyProblem = e.AboutKey; } }
         catch (Exception e)
         {
             if (g == _geracao) { _fase = Fase.Erro; _erro = Lang.T("Deu um erro inesperado (", "Unexpected error (") + e.GetType().Name + ")."; }
@@ -253,6 +254,8 @@ internal sealed class AtividadeTradutor : Atividade
                 _copiado ? Cor.Verde : Cor.Branco, vazio, aberto);
         });
         c.Botoes.Add(new Botao { Area = new(0, 216, L, 34), Acao = () => { if (!S.Entrada.Aberta) AbrirCampo(); } });
+        // always in the card, because a new translation only redraws it: without a key problem on screen it does nothing
+        c.Botoes.Add(new Botao { Area = new(0, NOTICE_Y - 4, L, 20), Acao = () => { if (OffersKeys) S.OpenAiKeys(); } });
         _supTexto = texto;
         _supCampo = campo;
         c.AoSoltar += () =>
@@ -317,8 +320,19 @@ internal sealed class AtividadeTradutor : Atividade
         string aviso = _resultado?.Aviso ?? "";
         if (_fase == Fase.Erro && _traducao.Length > 0) aviso = _erro;
         if (_resultado?.Custo is double cu) aviso = (aviso.Length > 0 ? aviso + " · " : "") + Modelos.Dinheiro(cu);
-        if (aviso.Length > 0) p.Texto.Desenhar(dc, aviso, new Vector2(0, 198), 11, Cor.Laranja, FontWeight.Normal, largura: t.X);
+        float room = t.X;
+        if (OffersKeys)
+        {
+            string open = Lang.T("Abrir as chaves", "Open the keys");
+            float w = p.Texto.Medir(open, 11).X;
+            p.Texto.Desenhar(dc, open, new Vector2(t.X - w, NOTICE_Y), 11, Cor.Azul);
+            room -= w + 8;
+        }
+        if (aviso.Length > 0) p.Texto.Desenhar(dc, aviso, new Vector2(0, NOTICE_Y), 11, Cor.Laranja, FontWeight.Normal, largura: room);
     }
+
+    /// <summary>What is on screen is about a key that is missing or was refused: the notice line leads to the settings.</summary>
+    private bool OffersKeys => _keyProblem && _fase is Fase.Pronto or Fase.Erro;
 
     public override void Dispose()
     {

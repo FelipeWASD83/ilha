@@ -13,8 +13,8 @@ using Ilha.Configuracoes;
 namespace Ilha;
 
 /// <summary>
-/// A tela de configurações: Geral, Sons, Atalhos, Jogos competitivos, Prioridades e Módulos (com os campos de cada
-/// módulo montados por reflexão da classe de config dele). Janela comum na thread da interface, sem ser modal: a
+/// A tela de configurações: Geral, Sons, Menu, Foco, Atalhos, Jogos competitivos, Prioridades, Chaves de IA e Módulos (com
+/// os campos de cada módulo montados por reflexão da classe de config dele). Janela comum na thread da interface, sem ser modal: a
 /// ilha continua respondendo com ela aberta. Salvar grava o config.json e o núcleo relê sozinho.
 /// </summary>
 internal sealed partial class JanelaDeConfiguracoes : Form
@@ -25,16 +25,17 @@ internal sealed partial class JanelaDeConfiguracoes : Form
     /// Abre a tela (ou traz para a frente a que já está aberta). `atual` dá a config que vale agora (a janela edita
     /// uma cópia); `salvar` grava (normalmente c => c.Salvar()); `modulos` vem de <see cref="ModulosDaConfig"/>.
     /// `atalhosDosModulos` (nome e combinação padrão de cada atalho registrado) é opcional: sem ele, a aba Atalhos
-    /// mostra o principal e os que já foram trocados na config.
+    /// mostra o principal e os que já foram trocados na config. `onAiKeys` opens (or brings) it on the AI keys.
     /// </summary>
     public static void Mostrar(Func<Config> atual, Action<Config> salvar,
         IReadOnlyList<(string id, string nome, Type? tipoConfig, bool ligado)> modulos,
         IReadOnlyDictionary<string, Atalho>? atalhosDosModulos = null,
-        IReadOnlyList<(string Id, string Nome)>? itensDoMenu = null)
+        IReadOnlyList<(string Id, string Nome)>? itensDoMenu = null, bool onAiKeys = false)
     {
         if (_aberta is { IsDisposed: false })
         {
             if (_aberta.WindowState == FormWindowState.Minimized) _aberta.WindowState = FormWindowState.Normal;
+            if (onAiKeys) _aberta.ShowAiKeys();
             _aberta.Activate();
             return;
         }
@@ -45,8 +46,9 @@ internal sealed partial class JanelaDeConfiguracoes : Form
             salvar(saved);
             foreach (var (id, on) in SwitchesBetween(before, saved)) Log.Escrever($"configurações: módulo {id} {(on ? "ligado" : "desligado")} pela janela");
         }
-        _aberta = new JanelaDeConfiguracoes(atual, SaveAndLog, modulos, atalhosDosModulos, itensDoMenu ?? Array.Empty<(string, string)>());
+        _aberta = new JanelaDeConfiguracoes(atual, SaveAndLog, modulos, atalhosDosModulos, itensDoMenu ?? Array.Empty<(string, string)>(), AiKeys.Real);
         _aberta.FormClosed += (_, _) => _aberta = null;
+        if (onAiKeys) _aberta.ShowAiKeys();
         _aberta.Show();
         _aberta.Activate();
     }
@@ -98,6 +100,7 @@ internal sealed partial class JanelaDeConfiguracoes : Form
 
     private readonly Func<Config> _atual;
     private readonly Action<Config> _salvar;
+    private readonly AiKeys _keys;
     private readonly Config _inicio;
     private readonly Panel _conteudo = new() { Dock = DockStyle.Fill, BackColor = Fundo };
     private readonly Panel _lateral = new() { Dock = DockStyle.Left, Width = 210, BackColor = Lateral, Padding = new Padding(12, 18, 12, 12) };
@@ -105,6 +108,7 @@ internal sealed partial class JanelaDeConfiguracoes : Form
     private readonly Label _status = new() { AutoSize = true, ForeColor = Secundario };
     private readonly System.Windows.Forms.Timer _limparStatus = new() { Interval = 5000 };
     private readonly List<(Button Botao, Panel Secao)> _secoes = new();
+    private readonly Panel _aiKeysPanel;
     private bool _sujo;
     // what the last save wrote, and the config object the core held then
     private Config? _saved, _beforeSave;
@@ -152,10 +156,11 @@ internal sealed partial class JanelaDeConfiguracoes : Form
 
     private JanelaDeConfiguracoes(Func<Config> atual, Action<Config> salvar,
         IReadOnlyList<(string id, string nome, Type? tipoConfig, bool ligado)> modulos,
-        IReadOnlyDictionary<string, Atalho>? atalhosDosModulos, IReadOnlyList<(string Id, string Nome)> itensDoMenu)
+        IReadOnlyDictionary<string, Atalho>? atalhosDosModulos, IReadOnlyList<(string Id, string Nome)> itensDoMenu, AiKeys keys)
     {
         _atual = atual;
         _salvar = salvar;
+        _keys = keys;
         _inicio = Copiar(atual());
 
         SuspendLayout();
@@ -186,6 +191,7 @@ internal sealed partial class JanelaDeConfiguracoes : Form
         AdicionarSecao(Lang.T("Atalhos", "Shortcuts"), MontarAtalhos(atalhosDosModulos));
         AdicionarSecao(Lang.T("Jogos competitivos", "Competitive games"), MontarJogos());
         AdicionarSecao(Lang.T("Prioridades", "Priorities"), MontarPrioridades());
+        AdicionarSecao(Lang.T("Chaves de IA", "AI keys"), _aiKeysPanel = BuildAiKeys());
         AdicionarSecao(Lang.T("Módulos", "Modules"), MontarModulos(modulos));
 
         // a ordem importa no Dock: o que preenche entra primeiro
@@ -352,6 +358,22 @@ internal sealed partial class JanelaDeConfiguracoes : Form
         return f;
     }
 
+    /// <summary>A bordered card inside a section (a module, a key).</summary>
+    private static FlowLayoutPanel NewCard()
+    {
+        var card = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Padding = new Padding(14, 10, 14, 10), Margin = new Padding(0, 0, 0, 12), BackColor = Fundo, MinimumSize = new Size(620, 0),
+        };
+        card.Paint += (_, e) =>
+        {
+            using var p = new Pen(Linha);
+            e.Graphics.DrawRectangle(p, 0, 0, card.Width - 1, card.Height - 1);
+        };
+        return card;
+    }
+
     // ------------------------------------------------------------------ seções
 
     /// <summary>The main menu's entries, each with a box to show or hide it (hidden, the module keeps working).</summary>
@@ -411,7 +433,7 @@ internal sealed partial class JanelaDeConfiguracoes : Form
     }
 
     /// <summary>
-    /// The public release only (4.1.0): downloads the headphone photos and the Claude/GPT logos it leaves out, from a
+    /// The public release only (4.1.0): downloads the headphone photos and the logos it leaves out, from a
     /// private repository, through this PC's GitHub CLI. Then a button restarts the island so they show.
     /// </summary>
     private void MontarImagens(FlowLayoutPanel col)
@@ -438,10 +460,10 @@ internal sealed partial class JanelaDeConfiguracoes : Form
         reiniciar.Visible = false;
         col.Controls.Add(new Label { Text = Lang.T("Imagens", "Images"), AutoSize = true, Margin = new Padding(0, 14, 0, 2), UseMnemonic = false });
         col.Controls.Add(Descricao(Lang.T(
-            "As fotos dos fones e as logos do Claude e do ChatGPT não vêm nesta versão (são marcas de outras empresas). Elas ficam num repositório " +
+            "As fotos dos fones e a logo do Claude não vêm nesta versão (são de outras empresas). Elas ficam num repositório " +
             "privado do GitHub e são baixadas pelo GitHub CLI (gh) deste PC, então só funciona numa conta com acesso a ele. Mudanças não salvas " +
             "nesta janela se perdem ao reiniciar.",
-            "The headphone photos and the Claude and ChatGPT logos do not come in this version (they are other companies' brands). They live in a " +
+            "The headphone photos and the Claude logo do not come in this version (they belong to other companies). They live in a " +
             "private GitHub repository and come down through this PC's GitHub CLI (gh), so it only works for an account with access to it. Unsaved " +
             "changes in this window are lost on restart."), 2));
         col.Controls.Add(Fileira(baixar, reiniciar));
@@ -582,7 +604,7 @@ internal sealed partial class JanelaDeConfiguracoes : Form
 
     private static readonly Dictionary<string, (string Pt, string En)> NomesDosTipos = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["volume"] = ("Volume", "Volume"), ["claude"] = ("Claude Code", "Claude Code"), ["codex"] = ("Codex", "Codex"), ["ia"] = ("IA", "AI"), ["timer"] = ("Timer", "Timer"),
+        ["volume"] = ("Volume", "Volume"), ["claude"] = ("Claude Code", "Claude Code"), ["codex"] = ("Codex", "Codex"), ["timer"] = ("Timer", "Timer"),
         ["midia"] = ("Mídia", "Media"), ["uso"] = ("Uso do PC", "PC usage"), ["privacidade"] = ("Câmera e microfone", "Camera and microphone"),
         ["atualizacao"] = ("Atualização", "Update"),
     };
@@ -593,7 +615,7 @@ internal sealed partial class JanelaDeConfiguracoes : Form
     private static readonly Dictionary<string, (string Pt, string En)> ShortcutNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ["uso"] = ("Uso do PC", "PC usage"), ["timer"] = ("Timer", "Timer"), ["nota"] = ("Nota rápida", "Quick note"),
-        ["ia"] = ("Chat com IA", "AI chat"), ["tradutor"] = ("Tradutor", "Translator"), ["contagotas"] = ("Conta-gotas", "Color picker"),
+        ["tradutor"] = ("Tradutor", "Translator"), ["contagotas"] = ("Conta-gotas", "Color picker"),
         ["configuracoes"] = ("Tela de configurações", "Settings window"), ["calculadora"] = ("Calculadora", "Calculator"),
         ["ar"] = ("Ar-condicionado", "Air conditioner"),
     };
@@ -651,16 +673,7 @@ internal sealed partial class JanelaDeConfiguracoes : Form
             "Turn each part of the island on and off and adjust its settings. Applies on save."));
         foreach (var (id, nome, tipo, ligado) in modulos)
         {
-            var cartao = new FlowLayoutPanel
-            {
-                FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                Padding = new Padding(14, 10, 14, 10), Margin = new Padding(0, 0, 0, 12), BackColor = Fundo, MinimumSize = new Size(620, 0),
-            };
-            cartao.Paint += (_, e) =>
-            {
-                using var p = new Pen(Linha);
-                e.Graphics.DrawRectangle(p, 0, 0, cartao.Width - 1, cartao.Height - 1);
-            };
+            var cartao = NewCard();
             // "fones": [] escrito à mão: o Coletar deixa a seção como está, então nem o ligado dá para mudar daqui
             var naoObjeto = _inicio.Modulos[id] is { } and not JsonObject;
             var cb = new CheckBox { Text = nome, Checked = ligado, AutoSize = true, Font = _fonteForte, UseMnemonic = false, Margin = new Padding(0, 0, 0, 0), Enabled = !naoObjeto };
@@ -799,6 +812,7 @@ internal sealed partial class JanelaDeConfiguracoes : Form
 
     internal void Salvar()
     {
+        bool keysTaken = StoreTypedKeys();
         try
         {
             var off = SwitchedOff();
@@ -811,8 +825,9 @@ internal sealed partial class JanelaDeConfiguracoes : Form
             SyncSwitches(c);
             _sujo = false;
             string texto = Lang.T("Salvo. A ilha já está usando.", "Saved. The island is already using it.");
-            if (off.Count == 0) MostrarStatus(texto);
-            else MostrarStatus(texto + " " + Lang.T("Desligado agora: ", "Turned off now: ") + Names(off) + ".", 15000);
+            if (off.Count > 0) texto += " " + Lang.T("Desligado agora: ", "Turned off now: ") + Names(off) + ".";
+            if (!keysTaken) texto += " " + Lang.T("Menos a chave de IA.", "Except for the AI key.");
+            MostrarStatus(texto, off.Count > 0 || !keysTaken ? 15000 : 5000);
         }
         catch (Exception e)
         {
@@ -914,10 +929,15 @@ internal sealed partial class JanelaDeConfiguracoes : Form
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
-        if (e.Cancel || !_sujo || e.CloseReason == CloseReason.WindowsShutDown) return;
+        if (e.Cancel || !(_sujo || KeyTyped) || e.CloseReason == CloseReason.WindowsShutDown) return;
         var r = MessageBox.Show(this, CloseQuestion(), Lang.T("Configurações da Ilha", "Ilha settings"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
         if (r == DialogResult.Cancel) e.Cancel = true;
-        else if (r == DialogResult.Yes) Salvar();
+        else if (r == DialogResult.Yes)
+        {
+            Salvar();
+            // a key that was not accepted is still in its box: the window stays, on it
+            if (KeyTyped) e.Cancel = true;
+        }
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -951,6 +971,7 @@ internal sealed partial class JanelaDeConfiguracoes : Form
     {
         if (disposing)
         {
+            _closing.Cancel();
             _teste?.Dispose();
             _limparStatus.Dispose();
             _fonte.Dispose();
@@ -964,10 +985,10 @@ internal sealed partial class JanelaDeConfiguracoes : Form
 
     // ------------------------------------------------------------------ autoteste
 
-    /// <summary>Monta a janela sem mostrar (o autoteste do módulo de configurações usa).</summary>
+    /// <summary>Monta a janela sem mostrar (o autoteste do módulo de configurações usa). Without `keys`, none is stored and none can reach Credential Manager.</summary>
     internal static JanelaDeConfiguracoes ParaTeste(Func<Config> atual, IReadOnlyList<(string id, string nome, Type? tipoConfig, bool ligado)> modulos,
-        IReadOnlyDictionary<string, Atalho>? atalhos, Action<Config>? salvar = null, IReadOnlyList<(string Id, string Nome)>? itensDoMenu = null) =>
-        new(atual, salvar ?? (_ => { }), modulos, atalhos, itensDoMenu ?? Array.Empty<(string, string)>());
+        IReadOnlyDictionary<string, Atalho>? atalhos, Action<Config>? salvar = null, IReadOnlyList<(string Id, string Nome)>? itensDoMenu = null, AiKeys? keys = null) =>
+        new(atual, salvar ?? (_ => { }), modulos, atalhos, itensDoMenu ?? Array.Empty<(string, string)>(), keys ?? AiKeys.InMemory());
 
     internal IEnumerable<(string Id, CheckBox Mostrar)> MenuNaTela => _menu;
 

@@ -46,6 +46,7 @@ internal sealed class Nucleo : IDisposable
     public Servicos Servicos => _servicos;
     private readonly FileSystemWatcher? _vigiaConfig;
     private readonly Timer _releitura = new() { Interval = 300 };
+    private readonly OrlaNotice _orlaNotice;
 
     public Nucleo()
     {
@@ -89,7 +90,7 @@ internal sealed class Nucleo : IDisposable
         {
             Ilha = Ilha, Sons = _sons, Atalhos = _atalhos, Entrada = _entrada, Indicadores = _indicadores, Menu = _menu,
             ContextoAtual = () => _visib.Atual, Config = () => Config, SalvarModulo = SalvarModulo,
-            Avisar = texto => _bandeja?.Avisar(texto),
+            Avisar = texto => _bandeja?.Avisar(texto), OpenAiKeys = () => OpenSettings(onAiKeys: true),
         };
         _bandeja = new Bandeja(this);
         RegistrarAtalho();
@@ -108,6 +109,7 @@ internal sealed class Nucleo : IDisposable
         }
         catch (Exception e) { Log.Escrever("não vigia a config: " + e.Message); }
         _releitura.Tick += (_, _) => { _releitura.Stop(); Recarregar(); };
+        _orlaNotice = new OrlaNotice(Ilha, () => Config, () => _visib.Atual is { TelaCheia: true } or { D3DExclusivo: true });
     }
 
     /// <summary>
@@ -242,10 +244,12 @@ internal sealed class Nucleo : IDisposable
     }
 
     /// <summary>A tela de configurações (menu do ícone e menu principal da ilha).</summary>
-    public void AbrirConfiguracoes() =>
+    public void AbrirConfiguracoes() => OpenSettings(onAiKeys: false);
+
+    private void OpenSettings(bool onAiKeys) =>
         JanelaDeConfiguracoes.Mostrar(() => Config, c => c.Salvar(), JanelaDeConfiguracoes.ModulosDaConfig(Config), _atalhos.Padroes,
             // settings never goes in the list: hiding it would leave no way back from the menu
-            _menu.Itens.Where(i => i.Id != "configuracoes").Select(i => (i.Id, i.Nome)).ToList());
+            _menu.Itens.Where(i => i.Id != "configuracoes").Select(i => (i.Id, i.Nome)).ToList(), onAiKeys);
 
     private void SalvarModulo(string id, object? dados)
     {
@@ -385,6 +389,7 @@ internal sealed class Nucleo : IDisposable
         _entrada.Dispose();
         _vigiaConfig?.Dispose();
         _releitura.Dispose();
+        _orlaNotice.Dispose();
         _bandeja.Dispose();
         _teclas.Dispose();
         _visib.Dispose();

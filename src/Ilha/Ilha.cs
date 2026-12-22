@@ -17,8 +17,8 @@ internal enum Estado { Oculta, Ociosa, Compacta, Expandida, Alerta }
 internal sealed class Ilha : IDisposable
 {
     // medidas em DIP (multiplicadas pela escala do monitor e pelo "tamanho" da config)
-    // ALTURA_MAX bounds the shape visuals: a card taller than it lost the bottom of its black body (the chat card at 380
-    // DIP did, on 01/11/2026); the window itself still follows the content. 880 since 3.9.0: the menu got a sixth row
+    // ALTURA_MAX bounds the shape visuals: a card taller than it lost the bottom of its black body (one at 380 DIP
+    // did, on 01/11/2026); the window itself still follows the content. 880 since 3.9.0: the menu got a sixth row
     // (weather and the private server, back then) and its last row lost the black body at 640
     private const float LARGURA_JANELA = 760, ALTURA_MAX = 880;
     private const float OCIOSA_L = 128, OCIOSA_A = 32;

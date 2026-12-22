@@ -374,124 +374,6 @@ internal sealed class ClaudeDeMentira : ComLogo
     }
 }
 
-internal sealed class GptDeMentira : ComLogo
-{
-    public override string Tipo => "ia";
-    public override string Nome => Lang.T("GPT respondendo", "GPT replying");
-
-    private static readonly (string texto, string en, int ms, bool escreve)[] Passos =
-    {
-        ("Pensando", "Thinking", 4500, false), ("Escrevendo a resposta", "Writing the reply", 4000, true),
-        ("Pensando", "Thinking", 4500, false), ("Escrevendo a resposta", "Writing the reply", 3500, true),
-    };
-    private static readonly string[] Bolinhas = { "cometa", "orbita", "divide", "onda", "anel" };
-    private readonly System.Windows.Forms.Timer _passo = new();
-    private int _i, _vezes;
-    private bool _terminou;
-    private string? _bolinha;
-
-    public GptDeMentira()
-    {
-        _passo.Tick += (_, _) =>
-        {
-            _i++;
-            if (_i >= Passos.Length) { Terminar(); return; }
-            Entrar(Passos[_i]);
-            Redesenhar();
-        };
-    }
-
-    private void Entrar((string texto, string en, int ms, bool escreve) passo)
-    {
-        _passo.Interval = passo.ms;
-        if (!passo.escreve)
-        {
-            _bolinha = "chatgpt-bola-" + Bolinhas[_vezes++ % Bolinhas.Length];
-            Animar("chatgpt-bola", "chatgpt-bola-cresce", _bolinha + "-entrada", _bolinha);
-        }
-        else if (_bolinha != null)
-        {
-            Animar(_bolinha + "-saida", "chatgpt-bola-encolhe", "chatgpt-surge", "chatgpt-loop");
-            _bolinha = null;
-        }
-    }
-
-    private void Terminar()
-    {
-        _terminou = true;
-        _passo.Stop();
-        Animar("chatgpt-saida");
-        Redesenhar();
-        Alertar(new Alerta
-        {
-            Tipo = "ia",
-            Criar = p =>
-            {
-                var c = p.NovaCena(new Vector2(300, 52));
-                p.Logo(c, new Vector2(8, 10), 32).Tocar("chatgpt-volta");
-                p.Desenho(c, Vector2.Zero, c.Tamanho, (dc, t) =>
-                {
-                    p.Texto.Desenhar(dc, Lang.T("O GPT respondeu", "GPT replied"), new Vector2(56, 4), 17, Cor.Branco);
-                    p.Texto.Desenhar(dc, Lang.T("Chat da ilha, de mentira", "Ilha chat, fake"), new Vector2(56, 28), 13, Cor.Secundario, FontWeight.Normal);
-                });
-                return c;
-            },
-        });
-    }
-
-    private string Agora => _terminou ? Lang.T("Resposta pronta", "Reply ready") : Lang.T(Passos[_i % Passos.Length].texto, Passos[_i % Passos.Length].en);
-
-    public override void Comecar()
-    {
-        _i = 0;
-        _terminou = false;
-        _bolinha = null;
-        Animar("chatgpt-entrada");
-        Entrar(Passos[0]);
-        _passo.Start();
-        Ligar();
-    }
-
-    public override void Parar() { _passo.Stop(); Desligar(); }
-
-    protected override Cena Montar(Palco p, Forma f)
-    {
-        switch (f)
-        {
-            case Forma.Bolha:
-            {
-                var c = p.NovaCena(new Vector2(22, 22));
-                Logo(p, c, Vector2.Zero, 22);
-                return c;
-            }
-            case Forma.Compacta:
-            {
-                var c = p.NovaCena(new Vector2(210, 24));
-                Logo(p, c, new Vector2(1, 1), 22);
-                p.Desenho(c, Vector2.Zero, c.Tamanho, (dc, t) =>
-                {
-                    var tam = p.Texto.Medir(Agora, 13);
-                    float l = MathF.Min(tam.X, 170);
-                    p.Texto.Desenhar(dc, Agora, new Vector2(t.X - l, (t.Y - tam.Y) / 2), 13, _terminou ? Cor.Secundario : Cor.Branco, largura: 170);
-                });
-                return c;
-            }
-            default:
-            {
-                var c = p.NovaCena(new Vector2(340, 80));
-                Logo(p, c, new Vector2(0, 0), 24);
-                p.Desenho(c, Vector2.Zero, c.Tamanho, (dc, t) =>
-                {
-                    p.Texto.Desenhar(dc, Lang.T("Chat · GPT-6 Luna, de mentira", "Chat · GPT-6 Luna, fake"), new Vector2(32, 2), 13, Cor.Secundario);
-                    p.Texto.Desenhar(dc, Agora, new Vector2(0, 28), 20, Cor.Branco, largura: t.X);
-                    p.Texto.Desenhar(dc, Lang.T("Na fase 5 isto vira o chat de verdade", "In phase 5 this becomes the real chat"), new Vector2(0, 60), 12, Cor.Secundario, FontWeight.Normal);
-                });
-                return c;
-            }
-        }
-    }
-}
-
 /// <summary>Todas as animações das logos e das bolinhas num cartão, repetindo, para ver de uma vez.</summary>
 internal sealed class GaleriaDeMentira : DeMentira
 {
@@ -622,7 +504,7 @@ internal sealed class UsoDeMentira : DeMentira
 internal sealed class Demonstracao
 {
     private readonly Ilha _ilha;
-    public List<DeMentira> Atividades { get; } = new() { new TimerDeMentira(), new MidiaDeMentira(), new ClaudeDeMentira(), new UsoDeMentira(), new GptDeMentira(), new GaleriaDeMentira() };
+    public List<DeMentira> Atividades { get; } = new() { new TimerDeMentira(), new MidiaDeMentira(), new ClaudeDeMentira(), new UsoDeMentira(), new GaleriaDeMentira() };
     private readonly System.Windows.Forms.Timer _roteiro = new();
     private Queue<(int ms, Action passo)> _passos = new();
 

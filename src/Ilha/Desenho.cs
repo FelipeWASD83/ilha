@@ -108,7 +108,7 @@ internal sealed class Escrita
 /// <summary>
 /// Draws a whole bitmap into a destination rectangle (DIP). Vortice's DrawBitmap(bitmap, opacity, mode, Rect) takes the
 /// SOURCE rectangle and always draws at the origin: every photo with a position came out in the corner, cut (the
-/// headphone photos, the chat photos, the mixer icons). Found on 01/11/2026.
+/// headphone photos, the mixer icons). Found on 01/11/2026.
 /// </summary>
 internal static class Bitmaps
 {

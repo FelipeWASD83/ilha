@@ -12,6 +12,9 @@ namespace Ilha.IA;
 internal class ErroIA : Exception
 {
     public ErroIA(string mensagem) : base(Segredo.Limpar(mensagem)) { }
+
+    /// <summary>There is no key, or the one there is was refused: the settings are where it gets solved.</summary>
+    public bool AboutKey { get; init; }
 }
 
 /// <summary>O crédito (ou o teto de gasto) de um lado acabou ANTES de qualquer texto: é o gatilho da reserva.</summary>
@@ -186,7 +189,7 @@ internal sealed class LeitorClaude : ILeitorStream
                     throw new SemCreditoErro(Lang.T("O Claude ficou sem crédito (", "Claude ran out of credit (") + Json.Curto(m, 140) + ").", "claude");
                 // overloaded_error e companhia: erro de servidor, nunca troca de lado no meio
                 int status = Json.Str(erro["type"]) switch { "overloaded_error" => 529, "rate_limit_error" => 429, "api_error" => 500, "authentication_error" => 401, _ => 0 };
-                throw new ErroIA(status > 0 ? Mensagens.DeErro("claude", status, dadosErro) : "Claude: " + Json.Curto(m.Length > 0 ? m : Lang.T("erro no stream", "stream error")));
+                throw new ErroIA(status > 0 ? Mensagens.DeErro("claude", status, dadosErro) : "Claude: " + Json.Curto(m.Length > 0 ? m : Lang.T("erro no stream", "stream error"))) { AboutKey = status == 401 };
             }
             default:
                 return null;
@@ -223,8 +226,8 @@ internal static class Mensagens
         string q = NomeMaiusculo(lado);
         return status switch
         {
-            401 => q + " recusou a chave (401). Confira na tela de chaves se ela foi colada inteira.",
-            403 => q + " negou o acesso (403): a chave não tem permissão para este modelo ou para conversar.",
+            401 => q + " recusou a chave (401). Confira se ela foi colada inteira.",
+            403 => q + " negou o acesso (403): a chave não tem permissão para isto.",
             404 => q + " não achou o modelo (404). Ele existe nesta conta?",
             429 => q + " está limitando os pedidos (429). Espere um pouco.",
             402 => q + " está sem saldo (402).",
@@ -239,8 +242,8 @@ internal static class Mensagens
         string q = Name(lado);
         return status switch
         {
-            401 => q + " rejected the key (401). On the keys screen, check that it was pasted whole.",
-            403 => q + " denied access (403): the key isn't allowed to use this model or to chat.",
+            401 => q + " rejected the key (401). Check that it was pasted whole.",
+            403 => q + " denied access (403): the key isn't allowed to do this.",
             404 => q + " didn't find the model (404). Does it exist on this account?",
             429 => q + " is rate limiting requests (429). Wait a bit.",
             402 => q + " has no balance left (402).",

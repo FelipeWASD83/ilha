@@ -10,6 +10,7 @@ namespace Ilha.IA;
 /// <summary>
 /// Texto com quebra de linha (o <see cref="Escrita"/> do núcleo é de uma linha só, com reticências). Formatos
 /// próprios com WordWrapping ligado, na mesma Segoe UI Variable.
+/// Kept whole when the chat left (4.8.0): the modules of local.props, compiled only on some PCs, draw with it.
 /// </summary>
 internal sealed class Paragrafo
 {

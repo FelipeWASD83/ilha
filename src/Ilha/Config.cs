@@ -81,7 +81,7 @@ public sealed class Config
     // menu entries hidden from the main menu (by id); the module keeps working, only its tile goes away
     [JsonPropertyName("menuEscondido")] public List<string> MenuEscondido { get; set; } = new();
     // ordem entre as atividades; alerta não entra: ele sempre passa por cima de todas
-    [JsonPropertyName("prioridades")] public List<string> Prioridades { get; set; } = new() { "volume", "claude", "codex", "ia", "timer", "midia", "uso" };
+    [JsonPropertyName("prioridades")] public List<string> Prioridades { get; set; } = new() { "volume", "claude", "codex", "timer", "midia", "uso" };
     // activities that came after the first versions (4.7.0: Codex, next to Claude Code). A saved order does not have them,
     // so each one goes into it once; prioridadesOferecidas remembers that, and one taken out by hand stays out.
     private static readonly (string Type, string After)[] NewPriorities = { ("codex", "claude") };
@@ -102,6 +102,30 @@ public sealed class Config
         }
         return changed;
     }
+
+    /// <summary>
+    /// The notice that says where the AI chat went (4.8.0). Not in the file: nobody looked yet. true: this PC had the chat
+    /// and nobody has seen the notice. false: settled for good (seen, not needed, or an island that never had the chat).
+    /// </summary>
+    [JsonPropertyName("avisoDaOrla")] public bool? ShowOrlaNotice { get; set; }
+
+    /// <summary>
+    /// 4.8.0: the AI chat became an app of its own, Orla. Decides, once in a lifetime, whether this PC gets the notice, and
+    /// takes out what the chat had outside its module: its place in the order, its shortcut and its menu entry. The module's
+    /// section stays whole, because the translator lives in it. True when something changed (the caller saves).
+    /// </summary>
+    internal bool RetireChat()
+    {
+        const string chat = "ia";
+        bool changed = ShowOrlaNotice == null;
+        // every island that opened with the chat wrote both: the default order and a section for each module
+        ShowOrlaNotice ??= Prioridades.Contains(chat, StringComparer.OrdinalIgnoreCase) || Modulos.ContainsKey(chat);
+        changed |= Prioridades.RemoveAll(p => string.Equals(p, chat, StringComparison.OrdinalIgnoreCase)) > 0;
+        changed |= AtalhosModulos.Remove(chat);
+        changed |= MenuEscondido?.RemoveAll(i => string.Equals(i, chat, StringComparison.OrdinalIgnoreCase)) > 0;
+        return changed;
+    }
+
     // nome do .exe (com ou sem ".exe"), sem diferença de maiúscula
     [JsonPropertyName("jogosCompetitivos")] public List<string> JogosCompetitivos { get; set; } = new()
     {
@@ -136,7 +160,7 @@ public sealed class Config
     [JsonPropertyName("desenharNaGpu")] public bool DesenharNaGpu { get; set; }
     [JsonPropertyName("mola")] public Mola Mola { get; set; } = new();
     [JsonPropertyName("sons")] public ConfigSons Sons { get; set; } = new();
-    // atalhos dos módulos por nome ("calculadora", "tradutor", "ia", "timer"...); o que não estiver aqui usa o padrão do módulo
+    // atalhos dos módulos por nome ("calculadora", "tradutor", "timer"...); o que não estiver aqui usa o padrão do módulo
     [JsonPropertyName("atalhosModulos")] public Dictionary<string, Atalho> AtalhosModulos { get; set; } = new();
     // uma seção por módulo, com "ligado" e o que o módulo quiser guardar
     [JsonPropertyName("modulos")] public System.Text.Json.Nodes.JsonObject Modulos { get; set; } = new();
@@ -151,12 +175,14 @@ public sealed class Config
     private static float Limite(float v, float min, float max, float padrao) => float.IsFinite(v) ? Math.Clamp(v, min, max) : padrao;
 
     /// <summary>Lê o arquivo. null com o erro se não der (arquivo com erro de digitação, preso por outro programa).</summary>
-    public static Config? TentarLer(out string? erro)
+    public static Config? TentarLer(out string? erro) => TentarLer(Arquivo, out erro);
+
+    private static Config? TentarLer(string file, out string? erro)
     {
         erro = null;
         try
         {
-            var c = JsonSerializer.Deserialize<Config>(File.ReadAllText(Arquivo), Json);
+            var c = JsonSerializer.Deserialize<Config>(File.ReadAllText(file), Json);
             if (c == null) { erro = "arquivo vazio"; return null; }
             c.Atalho ??= new();
             c.Mola ??= new();
@@ -183,38 +209,46 @@ public sealed class Config
     }
 
     /// <summary>Na abertura: config com erro não impede a ilha de abrir (guarda a ruim e segue com o padrão).</summary>
-    public static Config Carregar()
+    public static Config Carregar() => Carregar(Arquivo);
+
+    /// <summary>The tests open files of their own through here: config.json belongs to the person.</summary>
+    internal static Config Carregar(string file)
     {
-        if (!File.Exists(Arquivo))
+        if (!File.Exists(file))
         {
             var nova = new Config();
             nova.AcrescentarJogosNovos();
             nova.AddNewPriorities();
-            nova.Salvar();
+            nova.RetireChat();
+            nova.Salvar(file);
             return nova;
         }
-        var c = TentarLer(out var erro);
+        var c = TentarLer(file, out var erro);
         if (c != null)
         {
-            bool games = c.AcrescentarJogosNovos(), order = c.AddNewPriorities();
+            bool games = c.AcrescentarJogosNovos(), order = c.AddNewPriorities(), chat = c.RetireChat();
             if (games) Log.Escrever("config: jogos competitivos novos acrescentados à lista");
             if (order) Log.Escrever("config: atividades novas acrescentadas às prioridades");
-            if (games || order) c.Salvar();
+            if (chat && c.ShowOrlaNotice == true) Log.Escrever("config: o chat de IA saiu das prioridades, dos atalhos e do menu (virou a Orla); falta mostrar o aviso");
+            if (games || order || chat) c.Salvar(file);
             return c;
         }
-        try { File.Copy(Arquivo, Arquivo + ".estragada", true); } catch { }
+        try { File.Copy(file, file + ".estragada", true); } catch { }
         Log.Escrever("config ilegível, usando o padrão: " + erro);
-        return new Config();
+        // no telling whether it had the chat, and a notice for nothing is worse than none
+        return new Config { ShowOrlaNotice = false };
     }
 
-    public void Salvar()
+    public void Salvar() => Salvar(Arquivo);
+
+    private void Salvar(string file)
     {
         try
         {
-            Directory.CreateDirectory(Pasta);
-            var tmp = Arquivo + ".tmp";
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            var tmp = file + ".tmp";
             File.WriteAllText(tmp, JsonSerializer.Serialize(this, Json));
-            File.Move(tmp, Arquivo, true);
+            File.Move(tmp, file, true);
         }
         catch (Exception e) { Log.Escrever("não salvou a config: " + e.Message); }
     }

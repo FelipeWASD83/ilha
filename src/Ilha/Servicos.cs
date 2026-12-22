@@ -110,7 +110,7 @@ internal sealed class Sons
 }
 
 /// <summary>
-/// Atalhos globais dos módulos (calculadora, tradutor, IA, timer...), além do atalho principal da ilha. Cada um tem
+/// Atalhos globais dos módulos (calculadora, tradutor, timer...), além do atalho principal da ilha. Cada um tem
 /// um nome; o "atalhos" da config pode trocar a combinação de qualquer um. RegisterHotKey, sem gancho de teclado.
 /// </summary>
 internal sealed class Atalhos : IDisposable
@@ -207,7 +207,7 @@ internal sealed class Atalhos : IDisposable
 
 /// <summary>
 /// Chaves e senhas no Gerenciador de Credenciais do Windows (genéricas, "Ilha/&lt;nome&gt;"). Nunca em arquivo nem em log.
-/// Quem digita é o Felipe, numa tela da própria ilha.
+/// Quem digita é o Felipe, numa tela da própria ilha (as de IA, na janela de configurações).
 /// </summary>
 internal static class Credenciais
 {
@@ -307,7 +307,7 @@ internal sealed class Indicadores
 
 /// <summary>
 /// Campo de texto da ilha. A ilha nunca vira janela ativa; quando um módulo precisa de teclado (calculadora, tradutor,
-/// IA, timer), uma janela invisível com uma caixa de texto de verdade recebe o foco: acento, colar, seleção e IME
+/// timer), uma janela invisível com uma caixa de texto de verdade recebe o foco: acento, colar, seleção e IME
 /// funcionam. O módulo desenha o texto na cena (Texto e Cursor); Esc ou clicar em outro lugar fecha e o foco volta
 /// para a janela de antes.
 /// </summary>

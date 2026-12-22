@@ -778,6 +778,21 @@ and the points that matter are here.
   limit) = no "Sessão de 5 horas" row and a shorter card; `_montado` remembers (empty, with session) to rebuild when it
   changes.
 
+## 4.8.0: the AI chat leaves for Orla (his request on 22/12/2026)
+
+- The chat (`AtividadeChat.cs`, `ImagemColada.cs`, the hotkey `ia`, the menu entry `ia`, its place in the priorities) is
+  gone; Orla (`orla`, an app of its own) does what it did, on the same Ctrl + Alt + J. **This version is only released
+  together with Orla** (his rule): it waits on the branch `without-chat`.
+- The module keeps the id `ia`: the translator's saved fields are under it. The chat's old fields stay in config.json, unread.
+- The keys moved from the chat's card to the settings window (`AiKeys.cs`, `AiKeysSection.cs`): same credentials
+  (`Ilha/openai`, `Ilha/anthropic`), nothing is migrated or renamed. The window never reads a key back, only asks if there is
+  one. Tests write under a random prefix, never on the real names.
+- `Config.RetireChat` runs when the file is opened: takes out what the chat had and decides once (`avisoDaOrla`) whether
+  this PC gets the notice. `OrlaNotice.cs` shows it when the island can open a card (not over full screen), counts it as
+  seen only when drawn, and gives up quietly when Orla is installed or running.
+- `Paragrafo.cs` was kept whole on purpose: a module of `local.props` (compiled only on this PC) draws with it. After taking
+  anything out of `Modulos/IA`, build once with `local.props` in place.
+
 ## 4.7.0: Claude Code back, and Codex (his request on 22/12/2026)
 
 - **Why Claude Code had gone:** `modulos.claude.ligado` was `false` since 14/12/2026 17:06:46, saved by the settings
@@ -950,7 +965,7 @@ or not on screen is in that version's section of `CHANGELOG.md` and in the sessi
 **0.3.0 (01/11/2026):** the self tests of every module pass (`--testar`: 912 ok, 1 skipped because the air simulator
 was not open). On screen, with the real island and the global hotkeys: pill with the real Claude Code (sessions on
 this machine from the event queue and the session files), card with two sessions, calculator, PC usage (RTX 3060
-through NVML), AI keys screen, air asking for the key, and the timer end to end (field, "1m", bubble with the ring,
+through NVML), AI keys screen (it was the chat's; in the settings since 4.8.0), air asking for the key, and the timer end to end (field, "1m", bubble with the ring,
 "Timer acabou" alert); the focus went back to the previous window in all of them. **Not seen on screen:** media with
 music playing, volume and output switching (only the IPolicyConfig QueryInterface was tested; switching changes the
 system audio), camera and mic dots, translator, real chat (no key), real air (no key), headphones connecting,

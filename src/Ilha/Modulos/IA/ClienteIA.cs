@@ -10,21 +10,21 @@ using System.Threading.Tasks;
 
 namespace Ilha.IA;
 
-/// <summary>Um pedido ao chat ou ao tradutor, no formato da OpenAI (Responses): o lado do Claude é convertido.</summary>
+/// <summary>Um pedido à IA, no formato da OpenAI (Responses): o lado do Claude é convertido.</summary>
 internal sealed class PedidoIA
 {
     public required string Modelo;
     public string Esforco = "low";
     public string Reserva = "auto";
     public string? Instrucoes;
-    /// <summary>`input` da Responses: mensagens com role e content (input_text, output_text, input_image).</summary>
+    /// <summary>`input` da Responses: mensagens com role e content (input_text, output_text).</summary>
     public required JsonArray Itens;
     public int MaxSaida = 8192;
 }
 
 internal sealed record Troca(string De, string Para, string Motivo)
 {
-    /// <summary>The reason when the main side has no key (compared by the chat to word its note differently).</summary>
+    /// <summary>The reason when the main side has no key.</summary>
     public static string MotivoSemChave => Lang.T("sem chave", "no key");
 }
 
@@ -76,10 +76,9 @@ internal sealed class ClienteIA
     public bool TemChave(string lado) => ChaveDe(lado) != null;
 
     /// <summary>
-    /// Uma resposta, em streaming. `aoTexto` recebe cada pedaço (em qualquer thread); `aoTrocar` avisa quando a
-    /// reserva assume (antes do primeiro texto). Cancelar o token para o stream na hora.
+    /// Uma resposta, em streaming. `aoTexto` recebe cada pedaço (em qualquer thread). Cancelar o token para o stream na hora.
     /// </summary>
-    public async Task<RespostaIA> Responder(PedidoIA p, Action<string>? aoTexto, Action<string>? aoTrocar, CancellationToken ct)
+    public async Task<RespostaIA> Responder(PedidoIA p, Action<string>? aoTexto, CancellationToken ct)
     {
         string principal = p.Modelo;
         string ladoP = Provedor.ProvedorDe(principal);
@@ -93,8 +92,8 @@ internal sealed class ClienteIA
         {
             if (!reservaUsavel())
                 throw new ErroIA(reserva != null && ladoR != null && !TemChave(ladoR)
-                    ? Lang.T("Sem chave da OpenAI nem da Anthropic. Abra a tela de chaves e cole uma.", "No OpenAI or Anthropic key. Open the keys screen and paste one.")
-                    : Lang.T($"Sem chave d{Mensagens.Nome(ladoP)}. Abra a tela de chaves.", $"No {Mensagens.Name(ladoP)} key. Open the keys screen."));
+                    ? Lang.T("Sem chave da OpenAI nem da Anthropic. Cole uma nas configurações.", "No OpenAI or Anthropic key. Paste one in the settings.")
+                    : Lang.T($"Sem chave d{Mensagens.Nome(ladoP)}. Cole uma nas configurações.", $"No {Mensagens.Name(ladoP)} key. Paste one in the settings.")) { AboutKey = true };
             modelo = reserva!;
             trocou = new Troca(principal, reserva!, Troca.MotivoSemChave);
         }
@@ -103,7 +102,6 @@ internal sealed class ClienteIA
             modelo = reserva!;
             trocou = new Troca(principal, reserva!, Lang.T($"sem crédito, de molho por mais {Disjuntor.MinutosRestantes(ladoP)} min", $"out of credit, benched for {Disjuntor.MinutosRestantes(ladoP)} more min"));
         }
-        if (trocou != null) aoTrocar?.Invoke(modelo);
 
         try
         {
@@ -118,9 +116,8 @@ internal sealed class ClienteIA
                 string extra = reserva == null ? Lang.T(" A reserva está desligada.", " The fallback is off.")
                     : ladoR != null && !TemChave(ladoR) ? Lang.T(" Não tem chave do outro lado para trocar.", " There's no key on the other side to switch to.")
                     : trocou != null ? Lang.T(" A reserva também ficou sem crédito.", " The fallback ran out of credit too.") : "";
-                throw new ErroIA(e.Message + extra);
+                throw new ErroIA(e.Message + extra) { AboutKey = ladoR != null && !TemChave(ladoR) };
             }
-            aoTrocar?.Invoke(reserva!);
             try
             {
                 var r = await Chamar(reserva!, p, aoTexto, ct).ConfigureAwait(false);
@@ -137,7 +134,7 @@ internal sealed class ClienteIA
     private async Task<RespostaIA> Chamar(string modelo, PedidoIA p, Action<string>? aoTexto, CancellationToken ct)
     {
         string lado = Provedor.ProvedorDe(modelo);
-        string chave = ChaveDe(lado) ?? throw new ErroIA(Lang.T($"Sem chave d{Mensagens.Nome(lado)}.", $"No {Mensagens.Name(lado)} key."));
+        string chave = ChaveDe(lado) ?? throw new ErroIA(Lang.T($"Sem chave d{Mensagens.Nome(lado)}.", $"No {Mensagens.Name(lado)} key.")) { AboutKey = true };
         HttpRequestMessage req;
         ILeitorStream leitor;
         if (lado == "claude")
@@ -163,7 +160,7 @@ internal sealed class ClienteIA
         try { resp = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, vigia.Token).ConfigureAwait(false); }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new ErroIA(Lang.T($"{Mensagens.Nome(lado)} não respondeu a tempo.", $"{Mensagens.Name(lado)} didn't respond in time.")); }
         catch (HttpRequestException) { throw new ErroIA(Lang.T($"Não consegui falar com {Mensagens.Nome(lado)}. Confira a internet.", $"Couldn't reach {Mensagens.Name(lado)}. Check the internet connection.")); }
-        catch (FormatException) { throw new ErroIA(Lang.T("A chave tem um caractere inválido. Cole de novo na tela de chaves.", "The key has an invalid character. Paste it again on the keys screen.")); }
+        catch (FormatException) { throw new ErroIA(Lang.T("A chave tem um caractere inválido. Cole de novo nas configurações.", "The key has an invalid character. Paste it again in the settings.")) { AboutKey = true }; }
         finally { req.Dispose(); }
 
         using (resp)
@@ -177,7 +174,7 @@ internal sealed class ClienteIA
                 if (Provedor.FaltaDeCredito(st, dados))
                     throw new SemCreditoErro(Lang.T((lado == "claude" ? "O Claude" : "A OpenAI") + " ficou sem crédito (", (lado == "claude" ? "Claude" : "OpenAI") + " ran out of credit (") +
                         Json.Curto(Json.Str((dados?["error"] as JsonObject)?["message"]) is { Length: > 0 } m ? m : "HTTP " + st, 140) + ").", lado);
-                throw new ErroIA(Mensagens.DeErro(lado, st, dados));
+                throw new ErroIA(Mensagens.DeErro(lado, st, dados)) { AboutKey = st is 401 or 403 };
             }
 
             try

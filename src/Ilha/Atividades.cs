@@ -155,7 +155,7 @@ internal abstract class Atividade
     /// A click outside every button still does what it always did.
     /// </summary>
     public virtual bool BotoesNaCompacta => false;
-    /// <summary>Ferramenta (calculadora, tradutor, IA): abre expandida pelo atalho mesmo sem estar "em andamento".</summary>
+    /// <summary>Ferramenta (calculadora, tradutor): abre expandida pelo atalho mesmo sem estar "em andamento".</summary>
     public virtual bool EhFerramenta => false;
     /// <summary>Largura mínima da pílula compacta (null = a padrão); a de privacidade é só as bolinhas.</summary>
     public virtual float? LarguraCompactaMinima => null;

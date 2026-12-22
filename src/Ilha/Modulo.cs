@@ -88,6 +88,8 @@ internal sealed class Servicos
     public required Action<string, object?> SalvarModulo { get; init; }
     /// <summary>Balão do ícone da bandeja.</summary>
     public required Action<string> Avisar { get; init; }
+    /// <summary>Opens the settings window on the AI keys (or brings it there, if it is open).</summary>
+    public Action OpenAiKeys { get; init; } = () => { };
 
     /// <summary>Roda na thread da interface (eventos do sistema chegam em outras threads).</summary>
     public void NaInterface(Action a) => Programa.NaInterface(a);

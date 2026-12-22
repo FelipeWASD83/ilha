@@ -93,7 +93,11 @@ internal sealed class Tradutor
         };
     }
 
-    public sealed record Resultado(string Texto, string Motor, string Origem, string Destino, string Aviso, double? Custo, string? Modelo, bool Cortado);
+    public sealed record Resultado(string Texto, string Motor, string Origem, string Destino, string Aviso, double? Custo, string? Modelo, bool Cortado)
+    {
+        /// <summary>The notice is about a key that is missing or was refused: the card offers the settings next to it.</summary>
+        public bool NeedsKey { get; init; }
+    }
 
     /// <summary>Corta o texto grande no limite (em fim de palavra quando der), para a IA não ficar cara sem freio.</summary>
     public static (string Texto, bool Cortado) Cortar(string texto, int limite)
@@ -137,14 +141,15 @@ internal sealed class Tradutor
             {
                 // a IA falhou: o Google assume, em pedaços
                 var g = await ViaGoogle(texto, ct).ConfigureAwait(false);
-                return new Resultado(g.Texto, "google", g.Origem, g.Destino, Junta(aviso, Lang.T("A IA falhou (", "The AI failed (") + e.Message.TrimEnd('.') + Lang.T("). Usei o Google.", "). Used Google instead.")), null, null, cortado);
+                return new Resultado(g.Texto, "google", g.Origem, g.Destino, Junta(aviso, Lang.T("A IA falhou (", "The AI failed (") + e.Message.TrimEnd('.') + Lang.T("). Usei o Google.", "). Used Google instead.")), null, null, cortado) { NeedsKey = e.AboutKey };
             }
         }
-        if (texto.Length > LimiteGoogle) aviso = Junta(aviso, Lang.T("Texto grande e sem chave de IA: traduzi com o Google, em pedaços.", "Long text and no AI key: translated with Google, in chunks."));
+        bool noKey = texto.Length > LimiteGoogle;
+        if (noKey) aviso = Junta(aviso, Lang.T("Texto grande e sem chave de IA: traduzi com o Google.", "Long text and no AI key: translated with Google."));
         try
         {
             var g = await ViaGoogle(texto, ct).ConfigureAwait(false);
-            return new Resultado(g.Texto, "google", g.Origem, g.Destino, aviso, null, null, cortado);
+            return new Resultado(g.Texto, "google", g.Origem, g.Destino, aviso, null, null, cortado) { NeedsKey = noKey };
         }
         catch (ErroIA e) when (TemChaveIA)
         {
@@ -162,7 +167,7 @@ internal sealed class Tradutor
             Modelo = ModeloIA, Reserva = ReservaIA, Esforco = "none", Instrucoes = InstrucoesIA, MaxSaida = MaxSaidaPara(texto),
             Itens = new JsonArray { new JsonObject { ["role"] = "user", ["content"] = texto } },
         };
-        var r = await _ia.Responder(pedido, aoTexto, null, ct).ConfigureAwait(false);
+        var r = await _ia.Responder(pedido, aoTexto, ct).ConfigureAwait(false);
         string saida = r.Texto.Trim();
         if (saida.Length == 0) throw new ErroIA(r.Incompleta != null ? Lang.T("a resposta veio cortada", "the reply was cut off") : Lang.T("a IA não devolveu tradução", "the AI returned no translation"));
         if (r.Incompleta != null) throw new ErroIA(Lang.T("a tradução veio cortada (", "the translation was cut off (") + r.Incompleta + ")");

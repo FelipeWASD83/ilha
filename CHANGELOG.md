@@ -1,5 +1,20 @@
 # Changelog
 
+## 4.8.0 (22/12/2026)
+
+**Gone**
+- The AI chat. It became an app of its own, Orla: glass over everything, voice, the screen, the internet and the PC, on
+  the same `Ctrl + Alt + J`, which the island no longer takes. If you had the chat and do not have Orla yet, the island
+  tells you so once.
+
+**New**
+- "AI keys" in the settings: paste, test and remove the OpenAI and Anthropic keys of the translator. They used to be
+  inside the chat. The ones you had are still there, in the same place in Windows Credential Manager.
+- When the translator is missing a key, or a key was refused, "Open the keys" takes you there.
+
+**Changed**
+- The module "AI and translator" is now called "Translator". Its settings are kept.
+
 ## 4.7.0 (22/12/2026)
 
 **New**

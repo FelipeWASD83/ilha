@@ -11,7 +11,7 @@ namespace Ilha.IA;
 /// O que a OpenAI (Responses) e o Claude (Messages) têm em comum, sem rede: porte para C# do provedor.py dos
 /// projetos em Python (lado do modelo, pares de reserva, preço, falta de crédito, disjuntor, raciocínio e a
 /// conversão do pedido do formato da OpenAI para o do Claude). As tabelas são as mesmas; mudou lá, muda aqui.
-/// A conversão de esquema e de ferramentas do original não veio porque o chat e o tradutor não usam.
+/// A conversão de esquema, de ferramentas e de imagem do original não está aqui porque o tradutor não usa.
 /// </summary>
 internal static class Provedor
 {
@@ -211,7 +211,6 @@ internal static class Provedor
     // ── pedido: formato da OpenAI → formato do Claude ────────────────────────
 
     private static readonly string[] TiposDeTexto = { "input_text", "output_text", "text" };
-    private static readonly Regex DataUrl = new(@"^data:([^;,]+);base64,(.*)$", RegexOptions.Singleline);
 
     private static string Str(JsonNode? n) => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "";
 
@@ -225,23 +224,6 @@ internal static class Provedor
         return string.Join("\n", partes);
     }
 
-    private static JsonObject? BlocoDeImagem(JsonObject parte)
-    {
-        var url = parte["image_url"];
-        string u = url is JsonObject uo ? Str(uo["url"]) : Str(url);
-        if (u.Length == 0) return null;
-        var m = DataUrl.Match(u);
-        if (m.Success)
-            return new JsonObject
-            {
-                ["type"] = "image",
-                ["source"] = new JsonObject { ["type"] = "base64", ["media_type"] = m.Groups[1].Value, ["data"] = m.Groups[2].Value },
-            };
-        if (u.StartsWith("http://") || u.StartsWith("https://"))
-            return new JsonObject { ["type"] = "image", ["source"] = new JsonObject { ["type"] = "url", ["url"] = u } };
-        return null;
-    }
-
     private static List<JsonObject> BlocosDe(JsonNode? conteudo)
     {
         var blocos = new List<JsonObject>();
@@ -252,20 +234,8 @@ internal static class Provedor
         }
         if (conteudo is not JsonArray arr) return blocos;
         foreach (var p in arr)
-        {
-            if (p is not JsonObject o) continue;
-            string tipo = Str(o["type"]);
-            if (TiposDeTexto.Contains(tipo))
-            {
-                if (Str(o["text"]).Trim().Length > 0) blocos.Add(new JsonObject { ["type"] = "text", ["text"] = Str(o["text"]) });
-            }
-            else if (tipo is "input_image" or "image_url")
-            {
-                var b = BlocoDeImagem(o);
-                if (b != null) blocos.Add(b);
-            }
-            else if (tipo == "image" && o["source"] is JsonObject) blocos.Add((JsonObject)o.DeepClone());
-        }
+            if (p is JsonObject o && TiposDeTexto.Contains(Str(o["type"])) && Str(o["text"]).Trim().Length > 0)
+                blocos.Add(new JsonObject { ["type"] = "text", ["text"] = Str(o["text"]) });
         return blocos;
     }
 
@@ -364,7 +334,7 @@ internal static class Provedor
         return (blocosDoSistema, saida);
     }
 
-    /// <summary>O corpo do POST /v1/messages (sem ferramentas: o chat e o tradutor não usam).</summary>
+    /// <summary>O corpo do POST /v1/messages (sem ferramentas: o tradutor não usa).</summary>
     public static JsonObject CorpoClaude(string modelo, JsonArray sistema, JsonArray mensagens, string esforco, int maxSaida, bool stream = false)
     {
         var corpo = new JsonObject { ["model"] = modelo, ["max_tokens"] = maxSaida, ["messages"] = mensagens.Parent == null ? mensagens : mensagens.DeepClone() };

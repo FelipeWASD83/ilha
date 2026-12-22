@@ -159,6 +159,101 @@ internal sealed class ModuloConfiguracoes : Modulo
     /// 4.7.0: a module never goes off by itself through this window. Until 4.6.0 every save wrote all the boxes as they
     /// were when the window opened, and a module going off left no trace on screen nor in the log.
     /// </summary>
+    /// <summary>The AI keys moved here from the chat (4.8.0): the same credentials, and a key that never comes back to the screen.</summary>
+    private static void TestAiKeys(Action<string, bool, string> ok)
+    {
+        const string key = "sk-proj-0123456789abcdefghij", other = "sk-ant-0123456789abcdefghij";
+        ok("ai keys: they stay under the names the chat used", IA.ClienteIA.NomeDaCredencial("openai") == "openai" && IA.ClienteIA.NomeDaCredencial("claude") == "anthropic", "");
+        ok("ai keys: half a key, or two, is not a key", AiKeys.Clean("  " + key + "\n") == key && AiKeys.Clean("sk-123") == null && AiKeys.Clean(key + " " + key) == null, "");
+
+        // the real Credential Manager, under a name that belongs to nobody
+        string own = "teste-" + Guid.NewGuid().ToString("N")[..8] + "-";
+        var real = AiKeys.InCredentialManager(own);
+        try
+        {
+            bool before = real.Stored("claude"), wrote = real.Store("claude", other), after = real.Stored("claude");
+            ok("ai keys: stored where the translator reads", !before && wrote && after && Credenciais.Ler(own + "anthropic") == other && !real.Stored("openai"), $"{before} {wrote} {after}");
+            real.Remove("claude");
+            ok("ai keys: removed for good", !real.Stored("claude"), "");
+        }
+        finally { real.Remove("claude"); real.Remove("openai"); }
+
+        var kept = new Dictionary<string, string> { ["openai"] = key };
+        var tested = new List<string>();
+        var keys = AiKeys.InMemory(kept, (side, _) => { tested.Add(side); return System.Threading.Tasks.Task.FromResult((side == "openai", side == "openai" ? "Chave válida." : "A Anthropic recusou a chave (401).")); });
+        var modules = new List<(string id, string nome, Type? tipoConfig, bool ligado)> { ("a", "Alfa", null, true) };
+        int saves = 0;
+        using var j = JanelaDeConfiguracoes.ParaTeste(() => new Config(), modules, null, _ => saves++, keys: keys);
+        var (o, a) = (j.KeyOnScreen("openai"), j.KeyOnScreen("claude"));
+        ok("ai keys: the window says which one there is, and never the key", o.State == "Chave salva" && o.CanTest && o.CanRemove && a.State == "Nenhuma chave salva" && !a.CanTest && !a.CanRemove
+            && !(o.State + o.Result + o.Typed).Contains("sk-"), $"{o} {a}");
+        j.PasteKey("claude", "sk-ant-metade");
+        j.PressSaveKey("claude");
+        a = j.KeyOnScreen("claude");
+        ok("ai keys: something that is not a key is refused and stays in the box", a.Error && a.Typed == "sk-ant-metade" && !kept.ContainsKey("claude") && j.KeyTyped, a.ToString());
+        j.PasteKey("claude", " " + other + " ");
+        j.PressSaveKey("claude");
+        a = j.KeyOnScreen("claude");
+        ok("ai keys: saved, the box is emptied, the key is tested and a refusal is said", kept["claude"] == other && a.Typed == "" && a.State == "Chave salva" && a.Error && a.Result.Contains("401") && tested.SequenceEqual(new[] { "claude" }) && !j.KeyTyped, a.ToString());
+        j.PressRemoveKey("openai");
+        bool once = kept.ContainsKey("openai");
+        j.ForgetRemoveClick("openai");
+        j.PressRemoveKey("openai");
+        bool late = kept.ContainsKey("openai");
+        j.PressRemoveKey("openai");
+        ok("ai keys: only a second click soon after the first removes", once && late && !kept.ContainsKey("openai") && j.KeyOnScreen("openai").State == "Nenhuma chave salva", $"{once} {late}");
+        j.PasteKey("openai", key);
+        j.Salvar();
+        ok("ai keys: the window's own Save takes a pasted key along, and not into the config", kept["openai"] == key && saves == 1 && !j.KeyTyped && !JsonSerializer.Serialize(j.Coletar(), Config.Json).Contains("sk-"), $"{saves}");
+    }
+
+    /// <summary>What an island from before 4.8.0 loses (the chat) and what it keeps (everything the translator uses).</summary>
+    private static void TestRetiredChat(Action<string, bool, string> ok)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "ilha-chat-teste-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            Config Opened(string name, string? json)
+            {
+                string file = Path.Combine(dir, name);
+                if (json != null) File.WriteAllText(file, json);
+                Config.Carregar(file);
+                // what stayed in the file is what counts
+                return JsonSerializer.Deserialize<Config>(File.ReadAllText(file), Config.Json)!;
+            }
+            var old = Opened("old.json", """
+                {"prioridades":["volume","claude","ia","timer"],"menuEscondido":["ia","mascote"],"atalhosModulos":{"ia":{"mods":3,"tecla":74},"tradutor":{"mods":3,"tecla":89}},
+                 "modulos":{"ia":{"ligado":true,"modelo":"gpt-6.1-sol","tradutorModelo":"claude-haiku-5-5","limiteGoogle":900}}}
+                """);
+            ok("retired chat: its place, shortcut and menu entry leave, the others stay", !old.Prioridades.Contains("ia") && old.Prioridades.Contains("timer") && old.AtalhosModulos.Keys.SequenceEqual(new[] { "tradutor" })
+                && old.AtalhosModulos["tradutor"].Tecla == 89 && old.MenuEscondido.SequenceEqual(new[] { "mascote" }), string.Join(",", old.Prioridades));
+            var section = old.Modulos["ia"]!;
+            ok("retired chat: the translator keeps what was saved for it", section["ligado"]!.GetValue<bool>() && section["tradutorModelo"]!.GetValue<string>() == "claude-haiku-5-5" && section["limiteGoogle"]!.GetValue<int>() == 900, section.ToJsonString());
+            ok("retired chat: who had it gets the notice", old.ShowOrlaNotice == true, $"{old.ShowOrlaNotice}");
+            old.ShowOrlaNotice = false;
+            var again = Opened("again.json", JsonSerializer.Serialize(old, Config.Json));
+            ok("retired chat: a notice already seen never comes back", again.ShowOrlaNotice == false && !again.RetireChat(), $"{again.ShowOrlaNotice}");
+            ok("retired chat: a new island has nothing to be told", Opened("new.json", null).ShowOrlaNotice == false, "");
+            ok("retired chat: an unreadable config gets no notice", Config.Carregar(Broken(dir)).ShowOrlaNotice == false, "");
+
+            string programs = Path.Combine(dir, "Orla");
+            bool none = OrlaNotice.IsHere(programs, lookAtProcesses: false);
+            Directory.CreateDirectory(Path.Combine(programs, "1.0.0"));
+            bool empty = OrlaNotice.IsHere(programs, lookAtProcesses: false);
+            File.WriteAllText(Path.Combine(programs, "1.0.0", "Orla.exe"), "");
+            ok("retired chat: Orla is found in the folder of its version", !none && !empty && OrlaNotice.IsHere(programs, lookAtProcesses: false), $"{none} {empty}");
+        }
+        finally { Directory.Delete(dir, true); }
+
+        static string Broken(string dir)
+        {
+            string file = Path.Combine(dir, "broken.json");
+            File.WriteAllText(file, "{\"prioridades\": [\"ia\"");
+            return file;
+        }
+    }
+
     private static void TestSwitches(Action<string, bool, string> ok)
     {
         static Config With(bool a, bool b)
@@ -446,6 +541,8 @@ internal sealed class ModuloConfiguracoes : Modulo
                     cfgSalva.Modulos["lista"]?.ToJsonString() ?? "null");
             }
             TestSwitches(Conferir);
+            TestAiKeys(Conferir);
+            TestRetiredChat(Conferir);
 
             // in English: window title, module names (ModuloAttribute.English) and shortcut names follow the language
             Lang.Set("en");
@@ -482,7 +579,10 @@ internal sealed class ModuloConfiguracoes : Modulo
             var pastaFotos = Environment.GetEnvironmentVariable("ILHA_FOTO_CONFIG");
             if (!string.IsNullOrEmpty(pastaFotos))
             {
-                using var j = JanelaDeConfiguracoes.ParaTeste(() => cfg, lista, padroes);
+                // one key stored and one not, so the picture shows both cards
+                using var j = JanelaDeConfiguracoes.ParaTeste(() => cfg, lista, padroes, keys: AiKeys.InMemory(new() { ["openai"] = "x" },
+                    (_, _) => System.Threading.Tasks.Task.FromResult((true, "Chave válida: 87 modelo(s) nesta conta."))));
+                j.PressTestKey("openai");
                 var fotos = j.Fotografar(pastaFotos);
                 r.AppendLine($"info    {fotos.Count} fotos das abas em {pastaFotos}");
             }

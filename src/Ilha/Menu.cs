@@ -7,7 +7,7 @@ using Vortice.DirectWrite;
 
 namespace Ilha;
 
-/// <summary>Uma entrada do menu principal da ilha (calculadora, IA, ar...). Cada módulo põe as suas.</summary>
+/// <summary>Uma entrada do menu principal da ilha (calculadora, tradutor, ar...). Cada módulo põe as suas.</summary>
 internal sealed class ItemDoMenu
 {
     public required string Id;

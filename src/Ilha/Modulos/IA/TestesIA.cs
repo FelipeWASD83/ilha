@@ -15,7 +15,7 @@ namespace Ilha.IA;
 /// <summary>
 /// `Ilha.exe --testar ia`: o porte do provedor (casos do test_provedor.py que cabem aqui), os leitores de stream
 /// com streams falsos das duas APIs, a troca de lado e o cancelamento contra um transporte falso (nenhuma API paga
-/// é chamada), o tradutor contra um Google falso, a imagem colada e duas sondas só de leitura do Windows.
+/// é chamada), o tradutor contra um Google falso e duas sondas só de leitura do Windows.
 /// </summary>
 internal static class TestesIA
 {
@@ -75,7 +75,6 @@ internal static class TestesIA
         Bloco("cliente", () => Task.Run(Cliente).GetAwaiter().GetResult());
         Bloco("google", () => Task.Run(GoogleTeste).GetAwaiter().GetResult());
         Bloco("textos", Textos);
-        Bloco("imagem", ImagemTeste);
         Bloco("reserva do Ctrl+C", ReservaDoCtrlC);
         Bloco("sondas do Windows", Sondas);
         Bloco("textos em inglês", EmIngles);
@@ -235,9 +234,7 @@ internal static class TestesIA
 
         (_, m) = Provedor.ConverterEntrada("", J("""[{"role": "user", "content": [{"type": "input_text", "text": "olha"}, {"type": "input_image", "image_url": "data:image/png;base64,QUJD", "detail": "low"}, {"type": "input_image", "image_url": "https://exemplo.com/a.jpg"}, {"type": "input_image", "image_url": "ftp://nao"}]}]"""));
         var bl = m[0]!["content"]!.AsArray();
-        Ok("partes e imagens", bl.Count == 3 && Json.Str(bl[0]!["text"]) == "olha"
-            && JsonNode.DeepEquals(bl[1], J("""{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"}}"""))
-            && JsonNode.DeepEquals(bl[2]!["source"], J("""{"type": "url", "url": "https://exemplo.com/a.jpg"}""")) && bl[2]!.AsObject().ContainsKey("cache_control"));
+        Ok("das partes, só o texto (o tradutor não manda imagem)", bl.Count == 1 && Json.Str(bl[0]!["text"]) == "olha" && bl[0]!.AsObject().ContainsKey("cache_control"));
 
         (_, m) = Provedor.ConverterEntrada("", J("""[{"role": "user", "content": "a"}, {"role": "assistant", "content": "b", "phase": "final_answer"}, {"role": "user", "content": "c"}, {"type": "reasoning", "summary": []}]"""));
         Ok("campos que só a OpenAI conhece somem", m.Count == 3 && !m[1]!.AsObject().ContainsKey("phase"));
@@ -427,10 +424,9 @@ internal static class TestesIA
             : Http(200, StreamClaudeOk(), "text/event-stream");
         var cli = new ClienteIA(n => chaves[n], f, new Disjuntor(1800, () => agora));
         var pedacos = new StringBuilder();
-        string? trocouPara = null;
-        var r = await cli.Responder(Pedido(), t => pedacos.Append(t), m => trocouPara = m, CancellationToken.None);
+        var r = await cli.Responder(Pedido(), t => pedacos.Append(t), CancellationToken.None);
         Ok("sem crédito na OpenAI: o Claude responde", r.Texto == "Oi, tudo bem?" && r.Modelo == "claude-haiku-5-5" && r.Trocou?.Motivo == "sem crédito"
-            && trocouPara == "claude-haiku-5-5" && pedacos.ToString() == "Oi, tudo bem?", $"{r.Texto} {r.Modelo} {r.Trocou}");
+            && pedacos.ToString() == "Oi, tudo bem?", $"{r.Texto} {r.Modelo} {r.Trocou}");
         Ok("o lado sem crédito fica de molho", cli.Disjuntor.Aberto("openai") && !cli.Disjuntor.Aberto("claude"));
         var corpoClaude = Json.Objeto(f.Pedidos[1].Corpo)!;
         Ok("pedido do Claude: cabeçalhos, stream, system e a nota depois do cache",
@@ -441,11 +437,11 @@ internal static class TestesIA
         Ok("pedido da OpenAI: Bearer, store false, esforço", f.Pedidos[0].Cabecalhos.Contains("Bearer sk-proj-teste") && corpoOpenAI["store"]!.GetValue<bool>() == false
             && Json.Str(corpoOpenAI["reasoning"]!["effort"]) == "low" && corpoOpenAI["input"]!.AsArray().Count == 2);
         int antes = f.Pedidos.Count;
-        r = await cli.Responder(Pedido(), null, null, CancellationToken.None);
+        r = await cli.Responder(Pedido(), null, CancellationToken.None);
         Ok("com o disjuntor aberto vai direto para a reserva", f.Pedidos.Count == antes + 1 && f.Pedidos[^1].Url.Contains("anthropic") && r.Trocou?.Motivo.StartsWith("sem crédito, de molho") == true);
         agora += 1801;
         f.Resposta = (req, _) => req.RequestUri!.Host.Contains("openai") ? Http(200, StreamOpenAIOk(), "text/event-stream") : Http(500, "{}");
-        r = await cli.Responder(Pedido(), null, null, CancellationToken.None);
+        r = await cli.Responder(Pedido(), null, CancellationToken.None);
         Ok("passado o prazo, o lado volta a ser tentado", r.Modelo == "gpt-6-luna" && r.Trocou == null && r.Texto == "Olá, mundo!" && r.Custo > 0);
 
         // 2. erro de servidor no meio do stream do Claude: erro, sem trocar de lado
@@ -456,36 +452,36 @@ internal static class TestesIA
                 ("error", """{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}""")), "text/event-stream")
             : Http(200, StreamOpenAIOk(), "text/event-stream");
         cli = new ClienteIA(n => chaves[n], f, new Disjuntor());
-        try { await cli.Responder(Pedido("claude-sonnet-5-5"), null, null, CancellationToken.None); Ok("sobrecarga no meio não troca de lado", false, "não lançou"); }
+        try { await cli.Responder(Pedido("claude-sonnet-5-5"), null, CancellationToken.None); Ok("sobrecarga no meio não troca de lado", false, "não lançou"); }
         catch (SemCreditoErro) { Ok("sobrecarga no meio não troca de lado", false, "virou falta de crédito"); }
         catch (ErroIA) { Ok("sobrecarga no meio não troca de lado", f.Pedidos.Count == 1 && !cli.Disjuntor.Aberto("claude")); }
 
         // 2b. 5xx antes do stream também não troca
         f.Resposta = (req, _) => req.RequestUri!.Host.Contains("anthropic") ? Http(529, """{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}""") : Http(200, StreamOpenAIOk(), "text/event-stream");
         f.Pedidos.Clear();
-        try { await cli.Responder(Pedido("claude-sonnet-5-5"), null, null, CancellationToken.None); Ok("529 não troca de lado", false, "não lançou"); }
-        catch (ErroIA e) { Ok("529 não troca de lado", f.Pedidos.Count == 1 && e is not SemCreditoErro && e.Message.Contains("529")); }
+        try { await cli.Responder(Pedido("claude-sonnet-5-5"), null, CancellationToken.None); Ok("529 não troca de lado", false, "não lançou"); }
+        catch (ErroIA e) { Ok("529 não troca de lado", f.Pedidos.Count == 1 && e is not SemCreditoErro && e.Message.Contains("529") && !e.AboutKey); }
 
         // 3. sem a chave do principal: a reserva assume sem abrir o disjuntor
         f = new Falso();
         f.Resposta = (_, _) => Http(200, StreamOpenAIOk(), "text/event-stream");
         cli = new ClienteIA(n => n == "openai" ? chaves["openai"] : null, f, new Disjuntor());
-        r = await cli.Responder(Pedido("claude-sonnet-5-5"), null, null, CancellationToken.None);
+        r = await cli.Responder(Pedido("claude-sonnet-5-5"), null, CancellationToken.None);
         Ok("sem chave do principal: a reserva do outro lado responde", r.Modelo == "gpt-6.1-sol" && r.Trocou?.Motivo == "sem chave" && !cli.Disjuntor.Aberto("claude"));
 
         // 4. sem chave nenhuma
         cli = new ClienteIA(_ => null, new Falso(), new Disjuntor());
-        try { await cli.Responder(Pedido(), null, null, CancellationToken.None); Ok("sem chave nenhuma dá erro claro", false, "não lançou"); }
-        catch (ErroIA e) { Ok("sem chave nenhuma dá erro claro", e.Message.Contains("Sem chave")); }
+        try { await cli.Responder(Pedido(), null, CancellationToken.None); Ok("sem chave nenhuma dá erro claro", false, "não lançou"); }
+        catch (ErroIA e) { Ok("sem chave nenhuma dá erro claro, que leva às configurações", e.Message.Contains("Sem chave") && e.AboutKey, e.Message); }
 
         // 5. a chave nunca aparece na mensagem de erro (a OpenAI devolve parte dela no 401)
         f = new Falso();
         f.Resposta = (_, _) => Http(401, """{"error":{"message":"Incorrect API key provided: sk-proj-abc123XYZ********************wxyz. You can find your API key at https://platform.openai.com.","code":"invalid_api_key"}}""");
         cli = new ClienteIA(n => chaves[n], f, new Disjuntor());
-        try { await cli.Responder(Pedido(), null, null, CancellationToken.None); Ok("401 sem a chave na mensagem", false, "não lançou"); }
-        catch (ErroIA e) { Ok("401 sem a chave na mensagem", !e.Message.Contains("sk-") && e.Message.Contains("401") && f.Pedidos.Count == 1, e.Message); }
+        try { await cli.Responder(Pedido(), null, CancellationToken.None); Ok("401 sem a chave na mensagem", false, "não lançou"); }
+        catch (ErroIA e) { Ok("401 sem a chave na mensagem", !e.Message.Contains("sk-") && e.Message.Contains("401") && e.AboutKey && f.Pedidos.Count == 1, e.Message); }
         f.Resposta = (_, _) => Http(400, """{"error":{"message":"bad thing with sk-proj-ZZZZ1234abcd inside"}}""");
-        try { await cli.Responder(Pedido(), null, null, CancellationToken.None); }
+        try { await cli.Responder(Pedido(), null, CancellationToken.None); }
         catch (ErroIA e) { Ok("400 com algo parecido com chave é limpo", !e.Message.Contains("sk-proj") && e.Message.Contains("(chave)"), e.Message); }
 
         // 6. cancelar para o stream na hora
@@ -495,7 +491,7 @@ internal static class TestesIA
         using (var cts = new CancellationTokenSource())
         {
             var recebeu = new TaskCompletionSource();
-            var tarefa = cli.Responder(Pedido(), _ => { recebeu.TrySetResult(); cts.Cancel(); }, null, cts.Token);
+            var tarefa = cli.Responder(Pedido(), _ => { recebeu.TrySetResult(); cts.Cancel(); }, cts.Token);
             var relogio = System.Diagnostics.Stopwatch.StartNew();
             try { await tarefa.WaitAsync(TimeSpan.FromSeconds(5)); Ok("cancelar para o stream", false, "terminou sem cancelar"); }
             catch (OperationCanceledException) { Ok("cancelar para o stream", recebeu.Task.IsCompleted && relogio.ElapsedMilliseconds < 2000, relogio.ElapsedMilliseconds + " ms"); }
@@ -506,7 +502,7 @@ internal static class TestesIA
         f = new Falso();
         f.Resposta = (_, _) => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new Lento()) };
         cli = new ClienteIA(n => chaves[n], f, new Disjuntor()) { EsperaParado = TimeSpan.FromMilliseconds(300) };
-        try { await cli.Responder(Pedido(), null, null, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)); Ok("stream parado vira erro", false, "não lançou"); }
+        try { await cli.Responder(Pedido(), null, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)); Ok("stream parado vira erro", false, "não lançou"); }
         catch (ErroIA e) { Ok("stream parado vira erro", e.Message.Contains("parou"), e.Message); }
 
         // 8. testar a chave sem gastar geração (GET /models)
@@ -570,7 +566,7 @@ internal static class TestesIA
         Ok("outro idioma vai para o português num pedido só", r.Texto == "Olá" && r.Origem == "en" && r.Destino == "pt" && g.Pedidos.Count == 1);
         g.Pedidos.Clear();
         r = await tr.Traduzir(string.Concat(Enumerable.Repeat("Some long text. ", 400)), null, CancellationToken.None);
-        Ok("grande sem chave de IA vai ao Google em pedaços, com aviso", r.Motor == "google" && g.Pedidos.Count == 2 && r.Aviso.Contains("sem chave"), r.Aviso);
+        Ok("grande sem chave de IA vai ao Google em pedaços, com aviso", r.Motor == "google" && g.Pedidos.Count == 2 && r.Aviso.Contains("sem chave") && r.NeedsKey, r.Aviso);
 
         // grande com chave: IA no par barato, sem raciocínio; a IA falhando, o Google assume
         var fia = new Falso();
@@ -588,7 +584,7 @@ internal static class TestesIA
         fia.Resposta = (_, _) => Http(500, "{}");
         g.Pedidos.Clear();
         r = await tr.Traduzir(grande, null, CancellationToken.None);
-        Ok("a IA falhando, o Google assume e avisa", r.Motor == "google" && r.Aviso.Contains("Usei o Google") && g.Pedidos.Count >= 1, r.Aviso);
+        Ok("a IA falhando, o Google assume e avisa", r.Motor == "google" && r.Aviso.Contains("Usei o Google") && !r.NeedsKey && g.Pedidos.Count >= 1, r.Aviso);
         Ok("nomes dos idiomas", Tradutor.NomeDoIdioma("en") == "inglês" && Tradutor.NomeDoIdioma("pt-PT") == "português" && Tradutor.NomeDoIdioma("xx") == "xx");
     }
 
@@ -596,33 +592,10 @@ internal static class TestesIA
     {
         Ok("limpa chave de texto", Segredo.Limpar("chave sk-ant-api03-AbC_123-xyz e sk-proj-QWE987 fim") == "chave (chave) e (chave) fim", Segredo.Limpar("chave sk-ant-api03-AbC_123-xyz e sk-proj-QWE987 fim"));
         Ok("não estraga texto comum", Segredo.Limpar("o desk-top e o risk-free") == "o desk-top e o risk-free");
-        Igual("tira Markdown da tela", "Título\nTexto com negrito e mais.\n- item\nfim", Limpeza.ParaTela("## Título\nTexto com **negrito** e __mais__.\n* item\n```\nfim"));
         Ok("rótulos dos modelos", Modelos.Rotulo("gpt-6-luna") == "GPT-6 Luna" && Modelos.Rotulo("claude-haiku-5-5") == "Claude Haiku 5.5"
             && Modelos.Rotulo("claude-opus-4-8") == "Claude Opus 4.8" && Modelos.Rotulo("gpt-7-nova") == "GPT-7 Nova", Modelos.Rotulo("gpt-7-nova"));
-        Ok("o 6.1 Sol não recebe none", Modelos.Esforco("gpt-6.1-sol", "none") == "low" && Modelos.Esforco("gpt-6-luna", "none") == "none");
         Ok("dinheiro", Modelos.Dinheiro(0.00042) == "US$ 0,0004" && Modelos.Dinheiro(0.00001) == "< US$ 0,0001" && Modelos.Dinheiro(0.123) == "US$ 0,123" && Modelos.Dinheiro(null) == "",
             Modelos.Dinheiro(0.00042));
-    }
-
-    private static void ImagemTeste()
-    {
-        Ok("ajusta o print do ultrawide para 2576", ImagemColada.Ajustar(3440, 1440, 2576) == (2576, 1078) && ImagemColada.Ajustar(800, 600, 2576) == (800, 600)
-            && ImagemColada.Ajustar(1080, 1920, 1000) == (563, 1000));
-        using var bmp = new System.Drawing.Bitmap(3000, 1000);
-        using (var gr = System.Drawing.Graphics.FromImage(bmp))
-        {
-            gr.Clear(System.Drawing.Color.DarkSlateBlue);
-            gr.FillEllipse(System.Drawing.Brushes.Orange, 100, 100, 800, 800);
-        }
-        var img = ImagemColada.Preparar(bmp, 2576);
-        var dados = Convert.FromBase64String(img.DataUrl[(img.DataUrl.IndexOf(',') + 1)..]);
-        Ok("imagem colada vira PNG em base64 no tamanho certo", img.DataUrl.StartsWith("data:image/png;base64,") && img.Largura == 2576 && img.Altura == 859
-            && dados.Length == img.Bytes && dados[0] == 0x89 && dados[1] == (byte)'P' && img.MiniL == 128 && img.Miniatura.Length == img.MiniL * img.MiniA * 4,
-            $"{img.Largura}x{img.Altura} {img.Bytes} bytes");
-        var (_, m) = Provedor.ConverterEntrada("", new JsonArray { new JsonObject { ["role"] = "user", ["content"] = new JsonArray {
-            new JsonObject { ["type"] = "input_text", ["text"] = "o que é isso?" }, new JsonObject { ["type"] = "input_image", ["image_url"] = img.DataUrl } } } });
-        Ok("o provedor manda a imagem colada como bloco do Claude", Json.Str(m[0]!["content"]![1]!["source"]!["media_type"]) == "image/png"
-            && Json.Str(m[0]!["content"]![1]!["source"]!["data"]).Length == img.DataUrl.Length - "data:image/png;base64,".Length);
     }
 
     // só DataObject em memória: a área de transferência de verdade não é tocada
