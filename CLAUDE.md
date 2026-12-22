@@ -778,6 +778,17 @@ and the points that matter are here.
   limit) = no "Sessão de 5 horas" row and a shorter card; `_montado` remembers (empty, with session) to rebuild when it
   changes.
 
+## 4.9.0: Orla sets the clocks here (his request on 22/12/2026)
+
+- `Modulos/Tempo/ClockPipe.cs` serves `\\.\pipe\Ilha.Clock.<Windows session>` while the Timer module is on: one line of JSON in, one
+  out. **The format is the comment at the top of that file, and Orla's side is `orla/crates/pc/src/island.rs`: change both
+  together.** Orders are fixed words; nothing there opens, reads or runs anything. The pipe only takes the same user, never the
+  network, and the first instance fails if somebody took the name.
+- `ClockProtocol.Answer` is plain code over `Relogios` (tested without a pipe); `ModuloTempo.Order` takes it to the interface
+  thread, and an order whose caller gave up waiting is dropped, not obeyed late.
+- `--testar tempo` covers both. `ILHA_TEST_CLOCK=<name>,<seconds>` keeps a pipe with clocks in memory open for Orla's own test.
+- Alarms at an hour and reminders stay in Orla: the island has no place for them.
+
 ## 4.8.0: the AI chat leaves for Orla (his request on 22/12/2026)
 
 - The chat (`AtividadeChat.cs`, `ImagemColada.cs`, the hotkey `ia`, the menu entry `ia`, its place in the priorities) is

@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.9.0 (22/12/2026)
+
+**New**
+- Orla sets its timers here. Ask Orla (1.2.0 or later) for a timer and it counts down and rings on the island; you can
+  also ask it to pause, resume or cancel one, and to run the stopwatch and the pomodoro. Only programs of your own
+  Windows user on this PC can do it, only while the Timer module is on, and only what a click on the card would do.
+
 ## 4.8.0 (22/12/2026)
 
 **Gone**

@@ -62,7 +62,7 @@ Each one is turned on and off in the settings window (or in `config.json` → `m
 | Volume | level when it changes; in the card, switch the audio output and the mixer (volume and mute per app) | |
 | Privacy | camera (green) or microphone (orange) in use: a ring around the time on the pill, or a dot when the time is not showing; a dot next to the time in the menu; the card says who is using them | |
 | Brightness | the main monitor's brightness as a slider in the menu, over DDC/CI (no tile if the monitor does not answer) | |
-| Timer | timer, stopwatch and pomodoro; type `25m`, `1h30`, `90s` | `Ctrl + Alt + R` |
+| Timer | timer, stopwatch and pomodoro; type `25m`, `1h30`, `90s`; or ask Orla | `Ctrl + Alt + R` |
 | PC usage | shows up when the processor, graphics card or memory is maxed out; card with everything | `Ctrl + Alt + U` |
 | Claude Code | shows up only while working or asking for attention, in the app, the terminal or an editor, with nothing to set up; notice when done, when it asks a question or needs a permission (approve or deny it from the island with the hook below); in the card of a session of the Claude app, its model, effort and permission mode (Auto, Manual, Accept edits, Plan, Bypass permissions), switched in the app, and a field to send it a message | |
 | Codex | the same for OpenAI's Codex, the app and the terminal: the project and the step on the pill, the other conversations at work in the card, and a notice when it finishes, stops with an error, asks a question or needs a permission (answered in Codex). It only reads the files Codex writes in `~/.codex`: nothing to set up | Codex from August 2026 or later |

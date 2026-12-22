@@ -264,6 +264,17 @@ internal sealed class AtividadeTempo : Atividade
         Sincronizar(estrutura, salvar: true);
     }
 
+    /// <summary>An order from another program of the person (<see cref="ClockProtocol"/>). Interface thread; null when closed.</summary>
+    public string? Order(string line)
+    {
+        if (_encerrada) return null;
+        // what is already over rings now and does not show up in the answer as something still to come
+        if (_r.ProximoFim() is long end && end <= Agora) Verificar();
+        string answer = ClockProtocol.Answer(_r, _cfg, Agora, line, out bool changed);
+        if (changed) Sincronizar(estrutura: true, salvar: true);
+        return answer;
+    }
+
     // ------------------------------------------------------------------ alertas
 
     private void AlertarTimer(TimerSalvo t)

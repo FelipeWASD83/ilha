@@ -4,6 +4,8 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace Ilha.Tempo;
 
@@ -18,6 +20,7 @@ internal sealed class ModuloTempo : Modulo
     private const string ATALHO = "timer";
     private ConfigTempo _cfg = new();
     private AtividadeTempo? _atv;
+    private ClockPipe? _pipe;
 
     public override Type? TipoConfig => typeof(ConfigTempo);
 
@@ -28,6 +31,7 @@ internal sealed class ModuloTempo : Modulo
         _atv = new AtividadeTempo(S, _cfg, () => Salvar(_cfg));
         S.Ilha.Adicionar(_atv);
         _atv.Restaurar();
+        _pipe = new ClockPipe(ClockPipe.NameHere(), Order);
         var padrao = new Atalho { Mods = Nativo.MOD_CONTROL | Nativo.MOD_ALT, Tecla = 0x52 }; // R de relógio (o Ctrl + Alt + M já era de outro programa no PC dele)
         bool desligado = S.Config().AtalhosModulos.TryGetValue(ATALHO, out var trocado) && trocado.Tecla == 0;
         S.Menu.Adicionar(new ItemDoMenu
@@ -55,8 +59,23 @@ internal sealed class ModuloTempo : Modulo
         _atv?.ConfigMudou();
     }
 
+    /// <summary>From the pipe to the interface thread and back. Who gave up waiting is not obeyed later.</summary>
+    private Task<string?> Order(string line, CancellationToken limit)
+    {
+        var done = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        S.NaInterface(() =>
+        {
+            if (limit.IsCancellationRequested) { done.TrySetCanceled(); return; }
+            try { done.TrySetResult(_atv?.Order(line)); }
+            catch (Exception e) { Log.Escrever("timer: order from outside: " + e); done.TrySetResult(null); }
+        });
+        return done.Task.WaitAsync(limit);
+    }
+
     public override void Parar()
     {
+        _pipe?.Dispose();
+        _pipe = null;
         _atv?.Encerrar();
         _atv?.Dispose();
         _atv = null;
@@ -75,6 +94,8 @@ internal sealed class ModuloTempo : Modulo
             Lang.Set("en");
             EnglishChecks(r);
             AlarmChecks(r);
+            OrderChecks(r);
+            PipeChecks(r);
             return r.ToString().TrimEnd();
         }
         finally { Lang.Set(previous); }
@@ -96,6 +117,85 @@ internal sealed class ModuloTempo : Modulo
         var cfg2 = new ConfigTempo { SegundosDoAlarme = double.NaN };
         cfg2.Sanear();
         Ok(cfg.SegundosDoAlarme == 600 && cfg2.SegundosDoAlarme == 60, $"alarm: ringing time kept between 5 s and 10 min ({cfg.SegundosDoAlarme}, {cfg2.SegundosDoAlarme})");
+    }
+
+    // orders from another program (Orla), without the pipe
+    private static void OrderChecks(StringBuilder r)
+    {
+        void Ok(bool cond, string what) => r.AppendLine((cond ? "ok      " : "FALHOU  ") + what);
+        const long T0 = 1_800_000_000_000, MIN = 60_000;
+        var clocks = new Relogios(new EstadoTempo());
+        var cfg = new ConfigTempo();
+        bool changed = false;
+        JsonNode Ask(string line, long now = T0) => JsonNode.Parse(ClockProtocol.Answer(clocks, cfg, now, line, out changed))!;
+        string Why(string line, long now = T0) { var a = Ask(line, now); return (bool)a["ok"]! ? "" : (string)a["why"]!; }
+
+        var a = Ask("{\"v\":1,\"do\":\"list\"}");
+        Ok((bool)a["ok"]! && !changed && a["timers"]!.AsArray().Count == 0 && a["pomodoro"] == null, "order: an empty list changes nothing");
+        a = Ask("{\"v\":1,\"do\":\"timer\",\"ms\":600000,\"name\":\" chá\\n verde \\u202e\"}");
+        Ok(changed && (int)a["id"]! == 1 && (string)a["timers"]![0]!["name"]! == "chá verde" && (long)a["timers"]![0]!["left"]! == 10 * MIN, "order: a timer is set, with its name in one line");
+        a = Ask("{\"v\":1,\"do\":\"timer\",\"ms\":60000,\"name\":\"" + new string('a', 200) + "\"}");
+        Ok(((string)a["timers"]![1]!["name"]!).Length == Interpretador.NomeMaximo, "order: a long name is cut");
+        Ok(Why("{\"v\":1,\"do\":\"pause\",\"what\":\"timer\",\"ids\":[1]}", T0 + MIN) == "" && clocks.Timer(1) is { Pausado: true, RestanteMs: 9 * MIN }, "order: a timer pauses");
+        Ok(Why("{\"v\":1,\"do\":\"pause\",\"what\":\"timer\",\"ids\":[1]}") == "paused" && !changed, "order: pausing twice says so and changes nothing");
+        Ok(Why("{\"v\":1,\"do\":\"resume\",\"what\":\"timer\",\"ids\":[1]}", T0 + 5 * MIN) == "" && clocks.Timer(1)!.FimMs == T0 + 14 * MIN, "order: and goes on");
+        Ok(Why("{\"v\":1,\"do\":\"stop\",\"what\":\"timer\",\"ids\":[1,2]}") == "" && clocks.Vazio, "order: two timers cancelled at once");
+        Ok(Why("{\"v\":1,\"do\":\"stop\",\"what\":\"timer\",\"ids\":[1]}") == "none" && Why("{\"v\":1,\"do\":\"stop\",\"what\":\"timer\"}") == "none", "order: one that is not there");
+        foreach (var (what, extra) in new[] { ("pomodoro", "skip"), ("stopwatch", "lap") })
+        {
+            string Line(string order) => $"{{\"v\":1,\"do\":\"{order}\",\"what\":\"{what}\"}}";
+            Ok(Why(Line("pause")) == "none" && Why(Line("start")) == "" && Why(Line("start")) == "running" && Why(Line("resume")) == "running", $"order: {what} starts once");
+            Ok(Why(Line(extra), T0 + MIN) == "" && Why(Line("pause"), T0 + 2 * MIN) == "" && Why(Line("pause")) == "paused" && Why(Line("resume"), T0 + 3 * MIN) == "", $"order: {what} {extra}, pause and resume");
+            Ok(Ask("{\"v\":1,\"do\":\"list\"}", T0 + 3 * MIN)[what] is JsonObject && Why(Line("stop")) == "" && clocks.Vazio, $"order: {what} is listed and stops");
+            Ok(Why(Line("explode")) == "unknown", $"order: {what} does not do what does not exist");
+        }
+        var wrong = new (string Line, string Why)[]
+        {
+            ("", "bad"), ("[]", "bad"), ("oops", "bad"), ("{}", "unknown"), ("{\"v\":2,\"do\":\"list\"}", "unknown"), ("{\"v\":1,\"do\":\"run\",\"what\":\"calc.exe\"}", "unknown"),
+            ("{\"v\":1,\"do\":\"timer\"}", "bad"), ("{\"v\":1,\"do\":\"timer\",\"ms\":999}", "bad"), ("{\"v\":1,\"do\":\"timer\",\"ms\":-5}", "bad"),
+            ("{\"v\":1,\"do\":\"timer\",\"ms\":\"600000\"}", "bad"), ("{\"v\":1,\"do\":\"timer\",\"ms\":9223372036854775807}", "bad"), ("{\"v\":1,\"do\":[1],\"what\":{}}", "unknown"),
+            ("{\"v\":1,\"do\":\"pause\",\"what\":\"timer\",\"ids\":[\"x\",null,{},1.5]}", "none"),
+        };
+        foreach (var (line, why) in wrong)
+        {
+            string got = Why(line);
+            Ok(got == why && !changed && clocks.Vazio, $"order: {(line.Length == 0 ? "(empty)" : line)} is {why}" + (got == why ? "" : $" (gave {got})"));
+        }
+        for (int i = 0; i < Relogios.MaximoTimers; i++) Ask("{\"v\":1,\"do\":\"timer\",\"ms\":60000}");
+        Ok(Why("{\"v\":1,\"do\":\"timer\",\"ms\":60000}") == "full" && clocks.E.Timers.Count == Relogios.MaximoTimers, "order: the limit of timers holds");
+    }
+
+    // the pipe itself, with a name nobody else uses. ILHA_TEST_CLOCK=<name>,<seconds> also keeps one open for that long,
+    // over clocks in memory, for the tests of Orla to talk to
+    private static void PipeChecks(StringBuilder r)
+    {
+        void Ok(bool cond, string what) => r.AppendLine((cond ? "ok      " : "FALHOU  ") + what);
+        var clocks = new Relogios(new EstadoTempo());
+        var cfg = new ConfigTempo();
+        Task<string?> Take(string line, CancellationToken limit)
+        {
+            lock (clocks) return Task.FromResult<string?>(ClockProtocol.Answer(clocks, cfg, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), line, out bool _));
+        }
+        string? Ask(string name, string line)
+        {
+            using var c = new System.IO.Pipes.NamedPipeClientStream(".", name, System.IO.Pipes.PipeDirection.InOut, System.IO.Pipes.PipeOptions.Asynchronous);
+            c.Connect(3000);
+            c.Write(Encoding.UTF8.GetBytes(line + "\n"));
+            using var limit = new CancellationTokenSource(3000);
+            return global::Ilha.Claude.ProtocoloPermissao.LerLinha(c, limit.Token).GetAwaiter().GetResult();
+        }
+        string test = "Ilha.Clock.Test." + Guid.NewGuid().ToString("N");
+        using (new ClockPipe(test, Take))
+        {
+            Ok(Ask(test, "{\"v\":1,\"do\":\"timer\",\"ms\":60000,\"name\":\"pão\"}")?.Contains("\"ok\":true") == true && clocks.E.Timers is [{ Nome: "pão" }], "pipe: a line goes in and the answer comes out");
+            Ok(Enumerable.Range(0, 12).AsParallel().WithDegreeOfParallelism(6).All(_ => Ask(test, "{\"v\":1,\"do\":\"list\"}") != null), "pipe: more callers than places are all answered");
+        }
+        var hold = (Environment.GetEnvironmentVariable("ILHA_TEST_CLOCK") ?? "").Split(',');
+        if (hold.Length == 2 && int.TryParse(hold[1], out int seconds))
+        {
+            clocks.E.Timers.Clear();
+            using (new ClockPipe(hold[0], Take)) Thread.Sleep(Math.Clamp(seconds, 1, 120) * 1000);
+        }
     }
 
     private static void EnglishChecks(StringBuilder r)
