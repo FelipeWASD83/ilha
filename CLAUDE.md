@@ -910,6 +910,9 @@ and the points that matter are here.
   `%LOCALAPPDATA%\Programs\Ilha`, creates `Ilha.lnk` in the Start menu with `icone\icone.ico` and opens the installed
   copy. **Run it in a regular terminal** (`run_in_terminal`), never from the Claude shell: a process opened by the app
   (MSIX) sees a virtual AppData and registry and would install into the virtual copy.
+- **Start with Windows is two things** (4.9.1, `Inicio.cs`): the `Run` entry and the scheduled task "Desktop Glow - Ilha"
+  the setup creates. Off turns the task off too (never deletes it, and only if it opens this copy); on turns it back on
+  and clears the Task Manager block (`StartupApproved`) only when the person flips the switch, never when Ilha opens.
 - The `Run` entry (`HKCU\...\Run`, value "Ilha") is written **only by the installed copy** (`Inicio.cs`), following
   `iniciarComWindows` (on by default). The build in the project folder changes with every build and may be blocked by
   SAC.

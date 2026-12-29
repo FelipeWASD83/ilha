@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.9.1 (29/12/2026)
+
+**Fixed**
+- Turning "Start with Windows" off did nothing for whoever installed with Desktop Glow: the setup also creates a scheduled
+  task that opens Ilha earlier, and it stayed on. The switch now rules both.
+- Turning it on again also clears the block of whoever had disabled Ilha in the Task Manager.
+
 ## 4.9.0 (22/12/2026)
 
 **New**
