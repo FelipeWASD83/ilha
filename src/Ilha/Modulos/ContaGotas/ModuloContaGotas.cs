@@ -18,6 +18,10 @@ internal sealed class ModuloContaGotas : Modulo
     private AtividadeContaGotas? _atv;
     private bool _parado;
 
+    /// <summary>The module while it is on, for the control panel (Modulos/Leme).</summary>
+    internal static ModuloContaGotas? Current { get; private set; }
+    internal void Pick() => Pegar();
+
     public override Type? TipoConfig => typeof(ConfigContaGotas);
 
     protected override void Iniciar(JsonObject cfg)
@@ -43,6 +47,8 @@ internal sealed class ModuloContaGotas : Modulo
             Icone = (dc, palco, r) => IconeContaGotas.Desenhar(dc, palco, r, _cfg.Cores.Count > 0 && CorDaTela.TentarLer(_cfg.Cores[0], out var c) ? c : null),
             Ordem = 50,
         });
+        Current = this;
+        Leme.PanelLink.Changed();
     }
 
     public override void ConfigMudou(JsonObject cfg)
@@ -63,6 +69,8 @@ internal sealed class ModuloContaGotas : Modulo
         _parado = true;
         Seletor.Atual?.Cancelar();
         _atv = null;
+        Current = null;
+        Leme.PanelLink.Changed();
     }
 
     /// <summary>Abre a lupa (atalho, menu ou "Pegar outra" do cartão).</summary>

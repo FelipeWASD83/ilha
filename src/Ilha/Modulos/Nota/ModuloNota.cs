@@ -15,6 +15,10 @@ internal sealed class ModuloNota : Modulo
     private ConfigNota _cfg = new();
     private AtividadeNota? _atv;
 
+    /// <summary>The module while it is on, for the control panel (Modulos/Leme).</summary>
+    internal static ModuloNota? Current { get; private set; }
+    internal void Open() => _atv?.Abrir();
+
     public override Type? TipoConfig => typeof(ConfigNota);
 
     protected override void Iniciar(JsonObject cfg)
@@ -35,6 +39,8 @@ internal sealed class ModuloNota : Modulo
             Icone = (dc, palco, r) => AtividadeNota.Simbolo(dc, palco, r.X, r.Y, MathF.Min(r.Width, r.Height)),
             Ordem = 20,
         });
+        Current = this;
+        Leme.PanelLink.Changed();
     }
 
     public override void ConfigMudou(JsonObject cfg)
@@ -50,6 +56,8 @@ internal sealed class ModuloNota : Modulo
     {
         _atv?.Parar();
         _atv = null;
+        Current = null;
+        Leme.PanelLink.Changed();
     }
 
     public override string Autoteste() => CaixaDeEntrada.Testar();

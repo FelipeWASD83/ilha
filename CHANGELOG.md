@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.10.0 (29/12/2026)
+
+**New**
+- Leme, the control panel, works with the island: it turns the focus modes on and off, opens the recorder, the quick note
+  and the color picker, and the island shows for a moment what you changed over there (sound output, HDR, night light,
+  Bluetooth and so on). It is the new module "Leme" in the settings, on by default.
+- While the panel of Leme is open, the island does not repeat the volume the panel is already showing.
+- Only programs of your own Windows user on this PC can ask, and only for what is on that list.
+
 ## 4.9.1 (29/12/2026)
 
 **Fixed**

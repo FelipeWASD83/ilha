@@ -189,7 +189,8 @@ internal sealed class ModuloVolume : Modulo
             var ctx = S.ContextoAtual();
             _osd.MudouDeFora(!ctx.Competitivo && !ctx.D3DExclusivo && !S.Config().Pausada);
         }
-        _atv.VolumeMudou(deFora);
+        // the control panel is open and already shows the volume: the island does not say it again
+        _atv.VolumeMudou(deFora && !Leme.PanelLink.Open);
         // o menu só redesenha quando o número que ele mostra muda
         var d = DetalheDoMenu();
         if (d != _detalheMenu) { _detalheMenu = d; S.Menu.Redesenhar(); }

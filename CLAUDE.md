@@ -778,6 +778,18 @@ and the points that matter are here.
   limit) = no "Sessão de 5 horas" row and a shorter card; `_montado` remembers (empty, with session) to rebuild when it
   changes.
 
+## 4.10.0: Leme's channel (his request on 29/12/2026)
+
+- `Modulos/Leme/` serves `\\.\pipe\Ilha.Panel.<Windows session>` while the Leme module is on. **The contract is
+  `leme/docs/contrato-dos-apps.md`, one for every app Leme talks to: change both sides together.** Orders are fixed words;
+  nothing there opens, reads or runs anything else. `Ilha.Clock` did not change and Leme uses it for the timers.
+- A `watch` connection stays open while the panel is on screen (`PanelLink.Open`): that is what keeps the volume from showing
+  twice. Brightness never had a notice here. A module that changes what the panel shows calls `PanelLink.Changed()`.
+- `FocoModule`, `RecorderModule`, `ModuloNota` and `ModuloContaGotas` have `Current`, null while the module is off: the panel
+  then gets "none" and hides the button.
+- `--testar leme` covers it and draws the notice in `%TEMP%\ilha-leme.png`. `ILHA_TEST_PANEL=<name>,<seconds>` keeps a
+  channel with things in memory for the test of the other side (`leme/crates/apps/tests/live.rs`).
+
 ## 4.9.0: Orla sets the clocks here (his request on 22/12/2026)
 
 - `Modulos/Tempo/ClockPipe.cs` serves `\\.\pipe\Ilha.Clock.<Windows session>` while the Timer module is on: one line of JSON in, one

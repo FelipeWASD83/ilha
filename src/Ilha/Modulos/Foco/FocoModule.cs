@@ -51,6 +51,9 @@ internal sealed class FocoModule : Modulo
 
     public override Type? TipoConfig => typeof(ConfigFoco);
 
+    /// <summary>The module while it is on, for the control panel (Modulos/Leme).</summary>
+    internal static FocoModule? Current { get; private set; }
+
     internal FocusMode? Active => _active;
     internal IReadOnlyList<FocusMode> Modes => _cfg.Modos;
     internal bool ShowMark => _cfg.Marca;
@@ -88,6 +91,8 @@ internal sealed class FocoModule : Modulo
         _tick.Tick += (_, _) => Evaluate();
         _tick.Start();
         S.NaInterface(Evaluate);
+        Current = this;
+        Leme.PanelLink.Changed();
     }
 
     /// <summary>The 2x1 block: the symbol in a round badge, "Focus" and the mode on (or "Off").</summary>
@@ -127,6 +132,7 @@ internal sealed class FocoModule : Modulo
         Evaluate();
         _activity?.Changed();
         S.Menu.Redesenhar();
+        Leme.PanelLink.Changed();
     }
 
     // Windows' Do Not Disturb as last read (the menu ball lights up with it)
@@ -212,6 +218,14 @@ internal sealed class FocoModule : Modulo
         else Activate(m, byAuto: false, announce: true);
     }
 
+    /// <summary>From the control panel: the mode as asked, whatever it is now. False: there is no such mode.</summary>
+    internal bool Set(string id, bool on)
+    {
+        if (Find(id) is not { } m) return false;
+        if ((_active?.Id == m.Id) != on) Toggle(m);
+        return true;
+    }
+
     private void Activate(FocusMode m, bool byAuto, bool announce)
     {
         if (_active?.Id == m.Id) { _byAuto = byAuto; WriteState(); return; }
@@ -241,6 +255,7 @@ internal sealed class FocoModule : Modulo
     {
         _activity?.Changed();
         S.Menu.Redesenhar();
+        Leme.PanelLink.Changed();
     }
 
     // ------------------------------------------------------------------ what a mode changes
@@ -348,6 +363,8 @@ internal sealed class FocoModule : Modulo
     public override void Parar()
     {
         _stopped = true;
+        Current = null;
+        Leme.PanelLink.Changed();
         _tick.Stop();
         _tick.Dispose();
         // leaving: what the mode changed goes back, but the choice stays in foco.json for the next start

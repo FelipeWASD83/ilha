@@ -19,6 +19,11 @@ internal sealed class RecorderModule : Modulo
     private ConfigGravador _cfg = new();
     private RecorderActivity? _atv;
 
+    /// <summary>The module while it is on, for the control panel (Modulos/Leme).</summary>
+    internal static RecorderModule? Current { get; private set; }
+    internal bool Recording => _atv is { } a && (a.Recording(RecorderActivity.Panel.Video) || a.Recording(RecorderActivity.Panel.Audio));
+    internal void OpenVideo() => _atv?.OpenPanel(RecorderActivity.Panel.Video);
+
     public override Type? TipoConfig => typeof(ConfigGravador);
 
     protected override void Iniciar(JsonObject cfg)
@@ -27,6 +32,7 @@ internal sealed class RecorderModule : Modulo
         var atv = new RecorderActivity(S, () => _cfg, c => { _cfg = c; Salvar(c); });
         _atv = atv;
         atv.MenuChanged += S.Menu.Redesenhar;
+        atv.MenuChanged += Leme.PanelLink.Changed;
         S.Ilha.Adicionar(atv);
         S.Menu.Adicionar(new ItemDoMenu
         {
@@ -46,12 +52,16 @@ internal sealed class RecorderModule : Modulo
         var key = S.Atalhos.Registrar("gravador", new Atalho { Mods = Nativo.MOD_CONTROL | Nativo.MOD_ALT, Tecla = 0x47 }, atv.Toggle);
         atv.HotkeyLabel = key != null ? Teclas.Nome(key) : null;
         atv.RecoverLeftovers();
+        Current = this;
+        Leme.PanelLink.Changed();
     }
 
     public override void ConfigMudou(JsonObject cfg) => _cfg = Ler<ConfigGravador>(cfg);
 
     public override void Parar()
     {
+        Current = null;
+        Leme.PanelLink.Changed();
         _atv?.Stop();
         RecordingsWindow.CloseIfOpen();
     }
