@@ -805,7 +805,7 @@ and the points that matter are here.
 
 - The chat (`AtividadeChat.cs`, `ImagemColada.cs`, the hotkey `ia`, the menu entry `ia`, its place in the priorities) is
   gone; Orla (`orla`, an app of its own) does what it did, on the same Ctrl + Alt + J. **This version is only released
-  together with Orla** (his rule): it waits on the branch `without-chat`.
+  together with Orla** (his rule): both came out on 31/12/2026 and `without-chat` is in `main`.
 - The module keeps the id `ia`: the translator's saved fields are under it. The chat's old fields stay in config.json, unread.
 - The keys moved from the chat's card to the settings window (`AiKeys.cs`, `AiKeysSection.cs`): same credentials
   (`Ilha/openai`, `Ilha/anthropic`), nothing is migrated or renamed. The window never reads a key back, only asks if there is
